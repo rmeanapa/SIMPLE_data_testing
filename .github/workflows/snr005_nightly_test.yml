@@ -21,7 +21,7 @@ jobs:
     runs-on: [self-hosted, CSB_HPC_snr005]
     timeout-minutes: 1440
     env:
-      SIMPLE_PATH: /home/meanapanedar2/SIMPLE/build
+      SIMPLE_PATH: /home/meanapanedar2/SIMPLE/build_gcc15.2.0
       SNR005_PACKAGE: /mnt/beegfs/elmlund/snr005_nightly_package
       SIMPLE_TEST_PARTITION: norm
       SIMPLE_TEST_TIME: '12:00:00'

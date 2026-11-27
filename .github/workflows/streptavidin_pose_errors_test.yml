@@ -18,7 +18,7 @@ jobs:
     runs-on: [self-hosted, FRCE_HPC_strep_pose]
     timeout-minutes: 1440
     env:
-      SIMPLE_PATH: /home/meanapanedar2/SIMPLE/build
+      SIMPLE_PATH: /home/meanapanedar2/SIMPLE/build_gcc15.2.0
       SIMPLE_SEED: '20261022'
       STREPTAVIDIN_POSE_MAXITS: '12'
       RUN_DIR: ${{ github.workspace }}/ci_runs/${{ github.run_id }}_${{ github.run_attempt }}
