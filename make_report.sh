@@ -131,9 +131,17 @@ display_name_for_root() {
   esac
 }
 
-is_streptavidin_root() {
+is_streptavidin_pose_errors_root() {
   case "$(basename "$1")" in
-    streptavidin|streptav4|streptavin|streptavidin_pose_errors) return 0 ;;
+    streptavidin_pose_errors|streptavidin_pose_errors_*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_streptavidin_root() {
+  if is_streptavidin_pose_errors_root "$1"; then return 0; fi
+  case "$(basename "$1")" in
+    streptavidin|streptav4|streptavin) return 0 ;;
   esac
   [[ -f "$1/8_select_particles/streptav4.simple" ]]
 }
@@ -296,9 +304,9 @@ streptavidin_simple() {
 
 streptavidin_compare() (
   local volume="$1" truth="$2" work="$3"
-  local box pixel truth_box truth_pixel metrics hand cc direct mirrored fsc05 fsc0143
+  local box pixel truth_box truth_pixel metrics hand cc direct mirrored truth_fsc
   cd "$work" || return 1
-  rm -f direct.txt mirrored.txt mirrored_input.mrc docked_direct.mrc docked_mirrored.mrc truth_fsc.csv error.txt
+  rm -f direct.txt mirrored.txt mirrored_input.mrc docked_direct.mrc docked_mirrored.mrc truth_fsc.csv comparison_grid.tsv error.txt
   metrics=$(volume_header_metrics "$volume" 1) || { echo 'Cannot read output volume grid' > error.txt; return 1; }
   IFS='|' read -r box pixel <<< "$metrics"
   metrics=$(volume_header_metrics "$truth" 1) || { echo 'Cannot read ground-truth volume grid' > error.txt; return 1; }
@@ -355,26 +363,28 @@ streptavidin_compare() (
   if awk -v d="$direct" -v m="$mirrored" 'BEGIN {exit !(m>d)}'; then hand=mirrored; fi
   streptavidin_simple truth_fsc prg=fsc vol1="$truth" vol2="$work/docked_$hand.mrc" \
     smpd="$pixel" mskdiam=80 automsk=no || return 1
-  fsc05=$(awk '/RESOLUTION AT FSC=0[.]500 DETERMINED TO:/ {print $NF; exit}' truth_fsc.log)
-  fsc0143=$(awk '/RESOLUTION AT FSC=0[.]143 DETERMINED TO:/ {print $NF; exit}' truth_fsc.log)
-  if ! awk -v a="$fsc05" -v b="$fsc0143" 'BEGIN {
-      n="^[+]?[0-9]*[.]?[0-9]+([Ee][-+]?[0-9]+)?$"; exit !(a~n && b~n && a>0 && b>0)
-    }'; then
-    echo 'Missing or invalid truth FSC resolutions' > error.txt
+  if ! truth_fsc=$(LC_ALL=C awk -v csv=truth_fsc.csv \
+      -f "$SCRIPT_DIR/.github/scripts/streptavidin_truth_fsc.awk" truth_fsc.log); then
+    rm -f truth_fsc.csv
+    echo 'Missing or invalid truth FSC samples or summary; see truth_fsc.log' > error.txt
     return 1
   fi
-  awk 'BEGIN {print "resolution_angstrom,fsc"}
-    /RESOLUTION:/ && /CORRELATION:/ {
-      value=$0; sub(/^.*RESOLUTION:[[:space:]]*/, "", value); split(value,a,/[[:space:]]+/)
-      value=$0; sub(/^.*CORRELATION:[[:space:]]*/, "", value); split(value,b,/[[:space:]]+/)
-      print a[1] "," b[1]
-    }' truth_fsc.log > truth_fsc.csv
-  if [[ $(wc -l < truth_fsc.csv) -le 1 ]]; then
-    echo 'Truth FSC curve not found' > error.txt
-    return 1
-  fi
-  printf '%s|%s|%s|%s|%s\n' "$direct" "$mirrored" "$hand" "$fsc05" "$fsc0143"
+  printf 'comparison_box\t%s\ncomparison_pixel\t%s\n' "$box" "$pixel" >> comparison_grid.tsv || return 1
+  printf '%s|%s|%s|%s\n' "$direct" "$mirrored" "$hand" "$truth_fsc"
 )
+
+streptavidin_fsc_endpoint_detail() {
+  LC_ALL=C awk -v threshold="$1" -v endpoint="$2" -v pixel="$3" '
+    BEGIN {
+      nyquist = sprintf("%.2f", 2 * pixel)
+      if (sprintf("%.2f", endpoint) == nyquist) {
+        printf "FSC %s stayed above threshold through the Nyquist limit of %s Å (%.12g Å pixel size).", threshold, nyquist, pixel
+      } else {
+        printf "FSC %s stayed above threshold through the last sampled shell at %s Å (%.12g Å pixel size).", threshold, endpoint, pixel
+      }
+      print " No downward crossing was measured."
+    }'
+}
 
 resolution_above_limit() {
   [[ -n "$1" ]] && awk -v value="$1" -v limit="$FINAL_RESOLUTION_THRESHOLD_ANGSTROM" \
@@ -383,17 +393,25 @@ resolution_above_limit() {
 
 write_streptavidin_comparisons() {
   local root="$1" out truth campaign task log directory volume error status metrics work index count=0
-  local direct mirrored hand fsc05 fsc0143 details name row_class metric_class
+  local direct mirrored hand fsc05 fsc0143 crossing05 crossing0143 endpoint pixel threshold crossing details name row_class metric_class
   local file_heading='Output volume' file_index
   local file_labels=('Initial volume' 'Initial project' 'Initial poses' 'Final project' 'Iteration volumes' 'Final poses' 'Worker benchmark logs' 'Reference-comparison maps' 'Original estimated poses' 'Refinement log' 'Reconstruction log' 'Run metadata')
   local file_paths=()
   local directories=() candidates=() tasks=("$1"/restart_[0-9]*)
   local indices=({1..100}) expected=100 case_label=restart first_heading=Restart row_label
   local volume_names=(rec_final_state01.mrc recvol_state01.mrc)
-  local pose_errors=0 manifest_status expected_label=restarts shift_max shift_mode
-  local -A pose_shifts=([5]=1 [10]=3 [15]=5 [20]=7 [25]=9)
-  if [[ $(basename "$root") == streptavidin_pose_errors ]]; then
-    pose_errors=1; indices=(5 10 15 20 25); expected=5; case_label='pose-error case'
+  local pose_errors=0 manifest_status expected_label=restarts shift_max shift_mode angle prior_10=0
+  local -A pose_shifts=([0]=0 [5]=1 [10]=3 [15]=5 [20]=7 [25]=9)
+  if is_streptavidin_pose_errors_root "$root"; then
+    pose_errors=1; indices=(5 10 15 20 25); case_label='pose-error case'
+    if grep -Fxq $'pose_prior_10\tyes' "$root/inputs.tsv" 2>/dev/null; then
+      indices=(5 10 10_prior 15 20 25)
+      prior_10=1
+    fi
+    if grep -Fxq $'unperturbed_control\tyes' "$root/inputs.tsv" 2>/dev/null; then
+      indices=(0 "${indices[@]}")
+    fi
+    expected=${#indices[@]}
     volume_names=(rec_final_state01.mrc); expected_label=cases
     shift_mode=$(awk -F '\t' '$1=="shift_error_mode" {print $2;exit}' "$root/inputs.tsv" 2>/dev/null || true)
     first_heading='Euler-coordinate bounds / per-axis x,y shift bounds'
@@ -413,8 +431,8 @@ write_streptavidin_comparisons() {
       ! compgen -G "$root/*_solve3D" > /dev/null && [[ -d "$root/8_select_particles" ]]; then
     campaign="$root/8_select_particles"
   fi
-  if (( pose_errors )); then printf 'angle_max_deg\tshift_max_px'; else printf 'restart'; fi > "$out/results.tsv"
-  printf '\tvolume\tstatus\tdirect_cc\tmirrored_cc\thand\tfsc05\tfsc0143\terror\n' >> "$out/results.tsv"
+  if (( pose_errors )); then printf 'angle_max_deg\tshift_max_px\tcase_id'; else printf 'restart'; fi > "$out/results.tsv"
+  printf '\tvolume\tstatus\tdirect_cc\tmirrored_cc\thand\tfsc05\tfsc0143\terror\tcrossing_05\tcrossing_0143\tendpoint_A\n' >> "$out/results.tsv"
   {
     if (( pose_errors )); then
       printf '<h2>Streptavidin: pose perturbations against ground truth</h2>\n'
@@ -423,8 +441,14 @@ write_streptavidin_comparisons() {
       fi
       printf '<p>Independent bounded errors per Euler coordinate and per x/y axis: '
       for index in "${indices[@]}"; do
-        printf '±%s° / ±%s px; ' "$index" "${pose_shifts[$index]}"
+        if [[ "$index" != 0 && "$index" != 10_prior ]]; then printf '±%s° / ±%s px; ' "$index" "${pose_shifts[$index]}"; fi
       done
+      if [[ "${indices[0]}" == 0 ]]; then
+        printf 'The unperturbed control (0° / 0 px) uses the same reconstruction and refinement settings. '
+      fi
+      if (( prior_10 )); then
+        printf 'The two 10° / 3 px arms share one starting project and one reconstruction. '
+      fi
       printf 'Each case starts from the same original project. The polar Euler angle remains in [0,180]. The reference is used only for evaluation.</p>\n'
     else
       printf '<h2>Streptavidin: all restart volumes against ground truth</h2>\n'
@@ -436,11 +460,17 @@ write_streptavidin_comparisons() {
   for index in "${indices[@]}"; do
     task="$campaign"; log="$task/SOLVE3D_OUTPUT_RESTART$index"
     error=""; volume=""; directory=""; status=missing; details=""
-    direct=""; mirrored=""; hand=""; fsc05=""; fsc0143=""
+    direct=""; mirrored=""; hand=""; fsc05=""; fsc0143=""; crossing05=""; crossing0143=""; endpoint=""
     row_label="$index"
     if (( pose_errors )); then
-      shift_max=${pose_shifts[$index]}
-      row_label="±$index° / ±$shift_max px"
+      angle=${index%_prior}
+      shift_max=${pose_shifts[$angle]}
+      row_label="±$angle° / ±$shift_max px"
+      case "$index" in
+        0) row_label='Unperturbed control (0° / 0 px)' ;;
+        10) if (( prior_10 )); then row_label+=' (no prior)'; fi ;;
+        10_prior) row_label+=' (pose prior)' ;;
+      esac
       mapfile -t candidates < <(compgen -G "$root/*_refine3D_auto_pose_error_$index" | sort)
       if [[ ${#candidates[@]} != 1 || ! -d ${candidates[0]} ]]; then
         error='Missing or ambiguous refinement directory'
@@ -453,7 +483,8 @@ write_streptavidin_comparisons() {
         elif ! grep -q 'SIMPLE_REFINE3D NORMAL STOP' "$log"; then
           error='No successful refinement completion marker'
         fi
-        manifest_status=$(awk -F '\t' -v level="$index" -v shift="$shift_max" -v mode="$shift_mode" '$1==level && $2==shift && ($8==-shift || mode=="symmetric") {print $4; exit}' "$root/runs.tsv" 2>/dev/null || true)
+        manifest_status=$(awk -F '\t' -v level="$angle" -v shift="$shift_max" -v mode="$shift_mode" -v id="$index" \
+          '$1==level && $2==shift && ($8==-shift || mode=="symmetric") && ($9==id || (NF<9 && id==level)) {print $4; exit}' "$root/runs.tsv" 2>/dev/null || true)
         if [[ $manifest_status != PASS && -z $error ]]; then
           error="Refinement manifest status: ${manifest_status:-missing}"; status=failed
         fi
@@ -502,33 +533,42 @@ write_streptavidin_comparisons() {
       if [[ -z "$volume" ]]; then error='Final volume not found'; fi
     fi
     if (( pose_errors )); then
-      printf -v work '%s/pose_error_%02d' "$out" "$index"
+      printf -v work '%s/pose_error_%02d%s' "$out" "$angle" "${index#"$angle"}"
     else
       printf -v work '%s/restart_%02d' "$out" "$index"
     fi
     if [[ -z "$error" ]]; then
       mkdir -p "$work"
-      printf 'Streptavidin %s %d: comparing against ground truth...\n' "$case_label" "$index"
+      printf 'Streptavidin %s %s: comparing against ground truth...\n' "$case_label" "$index"
       if metrics=$(streptavidin_compare "$volume" "$truth" "$work"); then
-        IFS='|' read -r direct mirrored hand fsc05 fsc0143 <<< "$metrics"
+        IFS='|' read -r direct mirrored hand fsc05 fsc0143 crossing05 crossing0143 endpoint <<< "$metrics"
         status=compared; count=$((count+1))
         details="<a href=\"../comparisons/$(basename "$out")/$(basename "$work")/truth_fsc.csv\">FSC curve CSV</a>"
-        if (( pose_errors )); then
-          for threshold in 0.5 0.143; do
-            if ! awk -F, -v t="$threshold" 'NR>1 {if(n && prior>t && $2<=t)crossed=1; prior=$2; n++} END {exit !crossed}' "$work/truth_fsc.csv"; then
-              details+="; FSC $threshold has no downward crossing within the sampled range (reported endpoint is not a measured crossing)"
-            fi
-          done
-        fi
+        pixel=$(awk -F '\t' '$1=="comparison_pixel" {print $2; exit}' "$work/comparison_grid.tsv")
+        for threshold in 0.5 0.143; do
+          if [[ $threshold == 0.5 ]]; then crossing=$crossing05; else crossing=$crossing0143; fi
+          case "$crossing" in
+            above_threshold_through_endpoint)
+              details+="; $(streptavidin_fsc_endpoint_detail "$threshold" "$endpoint" "$pixel")" ;;
+            no_downward_crossing_in_sampled_range)
+              details+="; FSC $threshold has no measured downward crossing" ;;
+            unverified_native_resolution)
+              details+="; FSC $threshold native resolution has no matching bracket in the sampled curve" ;;
+          esac
+        done
       else
         error=$(cat "$work/error.txt"); status=error
       fi
     fi
-    printf '%s' "$index" >> "$out/results.tsv"
-    if (( pose_errors )); then printf '\t%s' "$shift_max" >> "$out/results.tsv"; fi
-    printf '\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$volume" "$status" \
-      "$direct" "$mirrored" "$hand" "$fsc05" "$fsc0143" "${error//$'\t'/ }" >> "$out/results.tsv"
-    printf 'Streptavidin %s %d: %s\n' "$case_label" "$index" "$status"
+    if (( pose_errors )); then
+      printf '%s\t%s\t%s' "$angle" "$shift_max" "$index" >> "$out/results.tsv"
+    else
+      printf '%s' "$index" >> "$out/results.tsv"
+    fi
+    printf '\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$volume" "$status" \
+      "$direct" "$mirrored" "$hand" "$fsc05" "$fsc0143" "${error//$'\t'/ }" \
+      "$crossing05" "$crossing0143" "$endpoint" >> "$out/results.tsv"
+    printf 'Streptavidin %s %s: %s\n' "$case_label" "$index" "$status"
     row_class=""
     if [[ "$status" != compared ]]; then
       row_class=comparison-failed
@@ -584,7 +624,8 @@ write_streptavidin_comparisons() {
       : # The diagnostics script records complete or partial availability.
     else
       cat "$out/diagnostics/diagnostics.log" >&2
-      printf '<p>Recovery metrics unavailable: diagnostic inputs are missing or processing failed. <a href="../comparisons/streptavidin_pose_errors/diagnostics/diagnostics.log">Diagnostic log</a>. The final-map comparison table above remains available.</p>\n' >> "$out/table.html"
+      printf '<p>Recovery metrics unavailable: diagnostic inputs are missing or processing failed. <a href="../comparisons/%s/diagnostics/diagnostics.log">Diagnostic log</a>. The final-map comparison table above remains available.</p>\n' \
+        "$(basename "$out" | html_escape)" >> "$out/table.html"
     fi
   fi
 }
@@ -2862,7 +2903,7 @@ HTML_INDEX_HEAD
     fi
     if is_streptavidin_root "$system_root"; then
       comparison_counts=$(cat "$(streptavidin_comparison_dir "$system_root")/count.txt")
-      if [[ $(basename "$system_root") == streptavidin_pose_errors ]]; then
+      if is_streptavidin_pose_errors_root "$system_root"; then
         printf '<li class="report-row"><div class="report-info"><a href="reports/report_%s.html">Streptavidin — pose-error cases</a><span>%s volumes compared against ground truth</span></div></li>\n' \
           "$system_name" "$comparison_counts" >> "$output_dir/index.html"
         continue
@@ -3090,18 +3131,67 @@ HTML_INDEX_FOOT
   echo "Pages index written to: $output_dir/index.html"
 }
 
+# Prefer the native FSC crossing states. Older builds publish a rounded curve
+# and resolution summary; only accept a summary value with a measured bracket.
+pose_cont_final_fsc() {
+  local arm="$1"
+  if [[ -f "$arm/rec_final_state01_fsc.tsv" ]]; then
+    awk '
+      /^# automsk_FSC0[.]500=crossed[[:space:]]/ && $NF + 0 > 0 { fsc05 = $NF }
+      /^# automsk_FSC0[.]143=crossed[[:space:]]/ && $NF + 0 > 0 { fsc0143 = $NF }
+      END { printf "%s|%s\n", fsc05, fsc0143 }
+    ' "$arm/rec_final_state01_fsc.tsv"
+  elif [[ -s "$arm/RESOLUTION_FINAL_STATE01" ]]; then
+    awk '
+      function numeric(value) {
+        return value ~ /^[-+]?[0-9]+([.][0-9]+)?([Ee][-+]?[0-9]+)?$/
+      }
+      # The legacy summary reports the above-threshold side of the bracket.
+      function measured(t, value, i) {
+        if (!numeric(value) || value + 0 <= 0) return ""
+        for (i = 2; i <= n; i++) {
+          if (resolution[i-1] == value && fsc[i-1] >= t && fsc[i] < t) return value
+        }
+        return ""
+      }
+      /RESOLUTION:/ && /CORRELATION:/ {
+        if (!numeric($3) || !numeric($NF)) invalid = 1
+        resolution[++n] = $3
+        fsc[n] = $NF + 0
+      }
+      /RESOLUTION AT FSC=0[.]500 DETERMINED TO:/ { fsc05 = $NF }
+      /RESOLUTION AT FSC=0[.]143 DETERMINED TO:/ { fsc0143 = $NF }
+      END {
+        printf "%s|%s\n", (invalid ? "" : measured(0.5,fsc05)), (invalid ? "" : measured(0.143,fsc0143))
+      }
+    ' "$arm/RESOLUTION_FINAL_STATE01"
+  else
+    printf '|\n'
+  fi
+}
+
 write_pose_cont_metrics() {
-  local arm metrics fsc05 fsc0143 remainder
-  printf 'arm\tfsc05\tfsc0143\n'
+  local arm metrics fsc05 fsc0143 source status
+  printf 'arm\tfsc05\tfsc0143\tsource\n'
   for arm in default yes only; do
     local roots=("${SYSTEM_ROOTS[0]}"/*_refine3D_auto_pose_cont_"$arm")
-    if [[ ${#roots[@]} -ne 1 || ! -f "${roots[0]}/LOG" ]]; then
-      printf '%s\t\t\n' "$arm"
-      continue
+    fsc05=
+    fsc0143=
+    source=
+    if [[ ${#roots[@]} -eq 1 ]]; then
+      status=complete
+      if [[ -f "${roots[0]}/ARM_STATUS" ]]; then
+        status=$(<"${roots[0]}/ARM_STATUS")
+      fi
+      if [[ "$status" == error ]]; then
+        source=error
+      elif [[ "$status" == complete ]]; then
+        metrics=$(pose_cont_final_fsc "${roots[0]}")
+        IFS='|' read -r fsc05 fsc0143 <<< "$metrics"
+        source=final
+      fi
     fi
-    metrics=$(ROOT="${roots[0]}" final_volume_metrics_for_root || true)
-    IFS='|' read -r fsc05 fsc0143 remainder <<< "$metrics"
-    printf '%s\t%s\t%s\n' "$arm" "$fsc05" "$fsc0143"
+    printf '%s\t%s\t%s\t%s\n' "$arm" "$fsc05" "$fsc0143" "$source"
   done
 }
 

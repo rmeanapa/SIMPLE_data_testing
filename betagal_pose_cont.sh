@@ -1,3 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
 mkdir -p betagal_pose_cont; cd betagal_pose_cont
 simple_exec prg=new_project projname=betagal dir=./ > LOG 2>&1
 filetab_movs.pl /mnt/beegfs/elmlund/testing-datasets/betagal/movies >> LOG 2>&1
@@ -25,8 +28,7 @@ grep -q 'SIMPLE_SOLVE3D NORMAL STOP' LOG || {
     exit 1
 }
 
-# Copy the same solve3D project into each arm; share the input volumes.
-set -euo pipefail
+# Copy the same native solve3D project into each arm.
 source_root=$(pwd -P)
 # SIMPLE stage numbers define the latest output, rather than modification time.
 solve_dir=""
@@ -45,12 +47,10 @@ done
     echo "ERROR: no numbered solve3D output directory found" >&2
     exit 1
 }
-for input in betagal.simple recvol_state01.mrc recvol_state01_even.mrc recvol_state01_odd.mrc; do
-    [[ -s "$solve_dir/$input" ]] || {
-        echo "ERROR: latest solve3D output is missing or empty: $solve_dir/$input" >&2
-        exit 1
-    }
-done
+[[ -s "$solve_dir/betagal.simple" ]] || {
+    echo "ERROR: latest solve3D output is missing its project: $solve_dir/betagal.simple" >&2
+    exit 1
+}
 echo "Using solve3D output: $solve_dir"
 arms_root="$source_root"
 # Preserve these comparison-arm names because report history keys them by suffix.
@@ -60,16 +60,22 @@ printf -v arm_only '%02d_refine3D_auto_pose_cont_only' "$((latest_stage + 3))"
 for arm in "$arm_default" "$arm_yes" "$arm_only"; do
     mkdir "$arms_root/$arm"
     cp -p "$solve_dir/betagal.simple" "$arms_root/$arm/betagal.simple"
+    printf 'pending\n' > "$arms_root/$arm/ARM_STATUS"
 done
 
-run_refine3D_arm() {
+run_refine3D_arm() (
     local arm="$1"
     local program="$2"
     local status=0
     shift 2
 
-    cd "$arms_root/$arm"
-    printf '>>> PROGRAM: %s\n' "$program" > LOG
+    cd "$arms_root/$arm" || return
+    {
+        printf '>>> PROGRAM: %s\n' "$program"
+        printf 'Command:'
+        printf ' %q' simple_exec "prg=$program" "$@"
+        printf '\n'
+    } > LOG || return
     simple_exec "prg=$program" "$@" >> LOG 2>&1 || status=$?
     {
         printf ' >>> PROGRAM: %s\n' "$program"
@@ -77,18 +83,26 @@ run_refine3D_arm() {
         sed -E \
             "/^[[:space:]]*>>> PROGRAM:[[:space:]]*$program[[:space:]]*$/d; /^[[:space:]]*>>> EXECUTION DIRECTORY:/d" \
             LOG
-    } >> "$arms_root/LOG"
+    } >> "$arms_root/LOG" || return
+    if (( status != 0 )); then
+        echo "ERROR: $arm exited with status $status; inspect $PWD/LOG" >&2
+    elif [[ ! -s RESOLUTION_FINAL_STATE01 ]]; then
+        echo "ERROR: $arm produced no final FSC report; inspect $PWD/LOG" >&2
+        status=1
+    fi
+    if (( status != 0 )); then
+        printf 'error\n' > ARM_STATUS || return
+    else
+        printf 'complete\n' > ARM_STATUS || return
+    fi
     return "$status"
-}
+)
 
-run_refine3D_arm "$arm_default" refine3D_auto \
-    pgrp=d2 mskdiam=180 nparts=10 nthr=8 \
-    projfile="betagal.simple" vol1="$solve_dir/recvol_state01.mrc" mkdir=no
-
-run_refine3D_arm "$arm_yes" refine3D_auto \
-    pose_cont=yes pgrp=d2 mskdiam=180 nparts=10 nthr=8 \
-    projfile="betagal.simple" vol1="$solve_dir/recvol_state01.mrc" mkdir=no
-
-run_refine3D_arm "$arm_only" refine3D_local \
-    pgrp=d2 mskdiam=180 nparts=10 nthr=8 \
-    projfile="betagal.simple" vol1="$solve_dir/recvol_state01.mrc" mkdir=no
+# D2 symmetry, the dataset mask and compute settings are shared. Omitting
+# vol1 selects native startup and uses the poses stored by solve3D.
+common_args=(pgrp=d2 mskdiam=180 nparts=10 nthr=8 projfile=betagal.simple mkdir=no)
+failed=0
+run_refine3D_arm "$arm_default" refine3D_auto "${common_args[@]}" || failed=1
+run_refine3D_arm "$arm_yes" refine3D_auto pose_cont=yes "${common_args[@]}" || failed=1
+run_refine3D_arm "$arm_only" refine3D_local refine=cont "${common_args[@]}" || failed=1
+exit "$failed"

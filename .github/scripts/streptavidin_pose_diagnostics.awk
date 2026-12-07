@@ -6,7 +6,7 @@
 
 BEGIN {
 	pi = atan2(0, -1)
-	split("#0072b2 #009e73 #cc79a7 #d55e00 #222222", colors, " ")
+	split("#0072b2 #009e73 #cc79a7 #d55e00 #222222 #666666 #6b42ad", colors, " ")
 	required["e1"]
 	required["e2"]
 	required["e3"]
@@ -21,12 +21,6 @@ BEGIN {
 		for (k = 1; k <= 3; k++) {
 			sym[s, k] = (s == 1 || s == k + 1 ? 1 : -1)
 		}
-	}
-	if (mode == "curve") {
-		a = curve_status(curve, 0.5)
-		b = curve_status(curve, 0.143)
-		print a "\t" b "\t" endpoint
-		exit 
 	}
 	if (root != "") {
 		main()
@@ -182,49 +176,10 @@ function crossing(v, state, endpoint)
 	if (state == "above_threshold_through_endpoint") {
 		return ("Above threshold through " endpoint " A endpoint; no measured crossing")
 	}
+	if (state == "unverified_native_resolution") {
+		return "Unavailable: native resolution has no matching sampled bracket"
+	}
 	return "Unavailable: no downward crossing within sampled range"
-}
-
-# A measured threshold crossing requires a downward bracket between adjacent samples.
-function curve_status(file, t, line, p, prior, have, above, below, crossed, n)
-{
-	above = 1
-	below = 1
-	endpoint = ""
-	n = 0
-	while ((getline line < file) > 0) {
-		split(line, p, ",")
-		if (p[1] == "resolution_angstrom") {
-			continue
-		}
-		if (! numeric(p[1]) || ! numeric(p[2])) {
-			close(file)
-			return "invalid_samples"
-		}
-		if (have && prior > t && number(p[2]) <= t) {
-			crossed = 1
-		}
-		prior = number(p[2])
-		have = 1
-		n++
-		if (prior <= t) {
-			above = 0
-		}
-		if (prior > t) {
-			below = 0
-		}
-		if (endpoint == "" || number(p[1]) < endpoint) {
-			endpoint = number(p[1])
-		}
-	}
-	close(file)
-	if (! n) {
-		return "unavailable"
-	}
-	if (crossed) {
-		return "crossed"
-	}
-	return (above ? "above_threshold_through_endpoint" : "no_downward_crossing_in_sampled_range")
 }
 
 # Plot at most about 500 quantiles per series; CSVs retain every compared particle.
@@ -247,7 +202,7 @@ function distribution(c, data, n, kind, phase, tmp, i, series)
 function draw_plot(kind, file, title, ytitle, xtitle, s, i, n, x, y, xmin, xmax, ymin, ymax, pad, X, Y, points, colour, height)
 {
 	n = 0
-	for (s = 1; s <= 10; s++) {
+	for (s = 1; s <= 2 * ncases; s++) {
 		for (i = 1; i <= np[kind, s]; i++) {
 			x = px[kind, s, i]
 			y = py[kind, s, i]
@@ -266,7 +221,7 @@ function draw_plot(kind, file, title, ytitle, xtitle, s, i, n, x, y, xmin, xmax,
 			n++
 		}
 	}
-	height = 660
+	height = 440 + 44 * ncases
 	print("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 880 " height "\"><rect width=\"100%\" height=\"100%\" fill=\"white\"/><g font-family=\"sans-serif\" font-size=\"13\" fill=\"#222\">") > file
 	print("<text x=\"75\" y=\"28\" font-size=\"18\">" esc(title) "</text>") >> file
 	if (! n) {
@@ -286,18 +241,35 @@ function draw_plot(kind, file, title, ytitle, xtitle, s, i, n, x, y, xmin, xmax,
 		ymin = 0
 	}
 	ymax += pad
+	if (kind == "final_curve") {
+		xmin = 0
+		ymin = -0.1
+		for (s = 1; s <= ncases; s++) {
+			for (i = 1; i <= np[kind, s]; i++) {
+				if (py[kind, s, i] < ymin) ymin = py[kind, s, i] - 0.02
+			}
+		}
+		ymax = 1
+	}
 	print("<text x=\"18\" y=\"52\">" esc(ytitle) "</text><text x=\"250\" y=\"385\">" esc(xtitle) "</text>") >> file
 	for (i = 0; i <= 5; i++) {
 		y = ymin + (ymax - ymin) * i / 5
 		Y = 340 - 270 * i / 5
 		printf("<path d=\"M75 %.2f H765\" stroke=\"#ddd\"/><text x=\"65\" y=\"%.2f\" text-anchor=\"end\">%.3g</text>\n", Y, Y + 4, y) >> file
 	}
-	for (s = 1; s <= 10; s++) {
+	if (kind == "final_curve") {
+		for (i = 1; i <= 2; i++) {
+			y = (i == 1 ? 0.5 : 0.143)
+			Y = 340 - 270 * (y - ymin) / (ymax - ymin)
+			printf("<path d=\"M75 %.2f H765\" stroke=\"#555\" stroke-dasharray=\"3 4\"/><text x=\"770\" y=\"%.2f\">%.3g</text>\n", Y, Y + 4, y) >> file
+		}
+	}
+	for (s = 1; s <= 2 * ncases; s++) {
 		if (! np[kind, s]) {
 			continue
 		}
 		points = ""
-		colour = colors[kind == "cfar" ? s : int((s + 1) / 2)]
+		colour = colors[(kind == "cfar" || kind == "final_curve") ? s : int((s + 1) / 2)]
 		for (i = 1; i <= np[kind, s]; i++) {
 			X = 75 + 690 * (px[kind, s, i] - xmin) / (xmax - xmin)
 			Y = 340 - 270 * (py[kind, s, i] - ymin) / (ymax - ymin)
@@ -342,13 +314,13 @@ function draw_pose_scatter(c, file, limit, i, x, y, colour, relation, tick, X, Y
 }
 
 # GNU awk diagnostics: native pose tables/logs in, CSVs and SVGs out.
-# Entry points: main() for a report; curve_status() for native FSC samples.
+# main() renders the report from the collected diagnostics.
 function esc(s)
 {
 	gsub(/&/, "\\&amp;", s)
 	gsub(/</, "\\&lt;", s)
 	gsub(/>/, "\\&gt;", s)
-	gsub(/\"/, "\\&quot;", s)
+	gsub(/"/, "\\&quot;", s)
 	return s
 }
 
@@ -357,7 +329,150 @@ function identity_row(title, s)
 	print("<tr><th>" title "</th>" cell(s) "</tr>") >> html
 }
 
-function main(file, line, p, i, j, c, dir, k, sha, commitlist, name, svg, figs, titles, kind, nfigs, limit)
+# Use the same validated particle pairs as the pose and shift tables.
+function starting_error_recovery(    i, j, c, row, b, n, count, worse, edges, nbins, cases_used, names,
+                                      present, common, total, worsened, bad_cases, recurrence, bins_csv, patterns_csv)
+{
+	bins_csv = out "/starting_shift_recovery.csv"
+	patterns_csv = out "/particle_worsening.csv"
+	print("case,lower_shift_px,upper_shift_px,compared,angular_worsened,worsened_percent") > bins_csv
+	print("particle_row,cases_compared,worsening_count,worsening_cases") > patterns_csv
+	print("<h3 id=\"pose-recovery-by-starting-error\">Pose recovery by starting error</h3>") >> html
+
+	for (i = 1; i <= ncases; i++) {
+		c = cases[i]
+		if (c !~ /^pose_error_[0-9]+$/) continue
+		names[++cases_used] = c
+		count = compared[c] + 0
+		for (j = 1; j <= count; j++) {
+			row = pose_row[c, j]
+			present[row]++
+		}
+	}
+	# A row must have passed pose validation and active-particle selection in every case.
+	for (row = 1; row <= pose_count["o"]; row++) {
+		if (present[row] == cases_used) {
+			common[row] = 0
+			n++
+		}
+	}
+	if (cases_used < 2 || ! n) {
+		print("<p>Unavailable: no matched active particles across all perturbation cases.</p>") >> html
+		close(bins_csv)
+		close(patterns_csv)
+		return
+	}
+
+	nbins = split("0 1 3 5 7 9 13", edges, " ")
+	for (i = 1; i <= cases_used; i++) {
+		c = names[i]
+		count = compared[c] + 0
+		for (j = 1; j <= count; j++) {
+			row = pose_row[c, j]
+			if (!(row in common)) continue
+			for (b = nbins; b > 1 && si[c, j] < edges[b]; b--) {}
+			total[c, b]++
+			if (af[c, j] > ai[c, j]) {
+				worsened[c, b]++
+				common[row]++
+				bad_cases[row] = bad_cases[row] (bad_cases[row] == "" ? "" : ";") c
+			}
+		}
+	}
+
+	printf("<p>%d particles were active in every perturbation case. A particle worsens when its final angular disagreement with the original estimate exceeds its initial disagreement. Rotation and shift perturbations increase together, so these counts describe an association.</p>\n", n) >> html
+	print("<h4>Angular worsening by initial shift disagreement</h4><p>Cells show worsened / compared (percent). Initial shift disagreement is the x/y vector length in native pixels. Bin lower bounds are inclusive.</p>") >> html
+	print("<div style=\"overflow-x:auto\"><table><tr><th>Case</th>") >> html
+	for (b = 1; b <= nbins; b++) {
+		print("<th>" (b < nbins ? edges[b] "–&lt;" edges[b + 1] : "≥" edges[b]) " px</th>") >> html
+	}
+	print("</tr>") >> html
+	for (i = 1; i <= cases_used; i++) {
+		c = names[i]
+		print("<tr>" cell(c)) >> html
+		for (b = 1; b <= nbins; b++) {
+			count = total[c, b] + 0
+			worse = worsened[c, b] + 0
+			print(cell(count ? sprintf("%d / %d (%.1f%%)", worse, count, 100 * worse / count) : "—")) >> html
+			print(quote(c) "," edges[b] "," (b < nbins ? edges[b + 1] : "") "," count "," worse "," (count ? 100 * worse / count : "")) >> bins_csv
+		}
+		print("</tr>") >> html
+	}
+	print("</table></div>") >> html
+	close(bins_csv)
+
+	for (row = 1; row <= pose_count["o"]; row++) {
+		if (!(row in common)) continue
+		worse = common[row]
+		recurrence[worse]++
+		print(row "," cases_used "," worse "," quote(bad_cases[row])) >> patterns_csv
+	}
+	close(patterns_csv)
+	print("<h4>Repeated worsening across cases</h4><div style=\"overflow-x:auto\"><table><tr><th>Cases worsened</th><th>Particles</th><th>Share of matched particles</th></tr>") >> html
+	for (i = 0; i <= cases_used; i++) {
+		count = recurrence[i] + 0
+		print("<tr>" cell(i " / " cases_used) cell(count) cell(sprintf("%.1f%%", 100 * count / n)) "</tr>") >> html
+	}
+	print("</table></div>") >> html
+}
+
+function joint_improvement_cell(c, group, count)
+{
+	if (! compared[c]) return ""
+	count = joint_improved[c, group] + 0
+	return sprintf("%d (%.1f%%)", count, 100 * count / compared[c])
+}
+
+function joint_improvement(    file, i, c)
+{
+	file = out "/joint_improvement.csv"
+	print("case,compared,both,angle_only,shift_only,neither") > file
+	print("<h3 id=\"joint-improvement\">Joint angle and shift improvement</h3><p>Each particle is counted once among those active both initially and finally. Improvement means strictly smaller disagreement with the original pose estimate. Equal or larger disagreement is counted as no improvement.</p>") >> html
+	print("<div style=\"overflow-x:auto\"><table><tr><th>Case</th><th>Compared</th><th>Both</th><th>Angle only</th><th>Shift only</th><th>Neither</th></tr>") >> html
+	for (i = 1; i <= ncases; i++) {
+		c = cases[i]
+		if (compared[c]) {
+			print(quote(c) "," compared[c] "," (joint_improved[c, 3] + 0) "," (joint_improved[c, 2] + 0) "," (joint_improved[c, 1] + 0) "," (joint_improved[c, 0] + 0)) >> file
+		}
+		print("<tr>" cell(c) cell(compared[c]) cell(joint_improvement_cell(c, 3)) cell(joint_improvement_cell(c, 2)) cell(joint_improvement_cell(c, 1)) cell(joint_improvement_cell(c, 0)) "</tr>") >> html
+	}
+	print("</table></div>") >> html
+	close(file)
+}
+
+function pose_prior_comparison(    line, p, file, status, no_prior, prior, no_ok, prior_ok, no_status, prior_status)
+{
+	no_prior = "pose_error_10"
+	prior = "pose_error_10_prior"
+	if (!(prior in case_index)) return
+	file = root "/runs.tsv"
+	while ((getline line < file) > 0) {
+		split(line, p, "\t")
+		if (p[9] == "10" || p[9] == "10_prior") status["pose_error_" p[9]] = p[4]
+	}
+	close(file)
+	no_ok = status[no_prior] == "PASS" && normal[no_prior] && ! error[no_prior]
+	prior_ok = status[prior] == "PASS" && normal[prior] && ! error[prior]
+	print("<h3>Matched 10° / 3 px pose-prior comparison</h3><p>The two arms start from the same stored poses and reconstructed half-maps. The pose prior uses a 5° rotation sigma and automatic shift sigma.</p>") >> html
+	print("<div style=\"overflow-x:auto\"><table><tr><th>Metric</th><th>No prior</th><th>Pose prior</th></tr>") >> html
+	no_status = !no_ok && status[no_prior] == "PASS" ? "Incomplete" : status[no_prior]
+	prior_status = !prior_ok && status[prior] == "PASS" ? "Incomplete" : status[prior]
+	comparison_row("Refinement status", no_status, prior_status)
+	comparison_row("Final truth FSC=0.5 (Å)", no_ok ? truth_fsc05[no_prior] : "", prior_ok ? truth_fsc05[prior] : "")
+	comparison_row("Final truth FSC=0.143 (Å)", no_ok ? truth_fsc143[no_prior] : "", prior_ok ? truth_fsc143[prior] : "")
+	comparison_row("Particles compared", no_ok ? compared[no_prior] : "", prior_ok ? compared[prior] : "")
+	comparison_row("Final median angle disagreement (°)", no_ok ? med[no_prior, "final"] : "", prior_ok ? med[prior, "final"] : "")
+	comparison_row("Final median shift disagreement (px)", no_ok ? med[no_prior, "shift_final"] : "", prior_ok ? med[prior, "shift_final"] : "")
+	comparison_row("Improved in both", no_ok ? joint_improvement_cell(no_prior, 3) : "", prior_ok ? joint_improvement_cell(prior, 3) : "")
+	print("</table></div>") >> html
+}
+
+function comparison_row(label, no_prior, prior)
+{
+	print("<tr><th scope=\"row\">" esc(label) "</th>" cell(no_prior) cell(prior) "</tr>") >> html
+}
+
+function main(file, line, p, i, j, c, dir, k, sha, commitlist, name, svg, figs, titles, kind, nfigs, limit, ncsv, campaign)
 {
 	html = out "/fragment.html"
 	print("case,diagnostic") > (out "/diagnostic_notices.csv")
@@ -365,6 +480,7 @@ function main(file, line, p, i, j, c, dir, k, sha, commitlist, name, svg, figs, 
 	print("case,iteration,half_fsc05,half_fsc0143,cfar,converged") > (out "/internal_iterations.csv")
 	print("case,particle_row,initial_angle_deg,final_angle_deg,initial_shift_px,final_shift_px") > (out "/pose_disagreements.csv")
 	print("case,initially_active,compared_particles,initial_angle_median_deg,final_angle_median_deg,initial_angle_p90_deg,final_angle_p90_deg,final_angle_max_deg,angle_improved_percent") > (out "/pose_summary.csv")
+	print("case,compared_particles,initial_shift_median_px,final_shift_median_px,initial_shift_p90_px,final_shift_p90_px,final_shift_max_px,shift_improved_percent") > (out "/shift_summary.csv")
 	print("case,metric,count,benchmark_parts") > (out "/optimizer_counts.csv")
 	print("case,file,exit_code") > (out "/worker_exits.csv")
 	print("case,iteration,map_type,volume,direct_cc,mirrored_cc,hand,reference_fsc05,reference_fsc0143,crossing_05,crossing_0143,endpoint_A") > (out "/reference_iterations.csv")
@@ -428,10 +544,14 @@ function main(file, line, p, i, j, c, dir, k, sha, commitlist, name, svg, figs, 
 		c = cases[i]
 		print("<tr>" cell(c) cell(actual[c]) cell(inputs["requested_maxits"]) cell(budget[c]) cell(first[c] == "" ? "Not detected" : first[c]) cell(converged[c]) cell(stop[c]) cell(reconstruct[c]) cell(runtime[c]) "</tr>") >> html
 	}
-	print("</table></div><p>First convergence means the first positive criterion detection, even when minimum iterations require further refinement. Reconstruction and refinement wall times are separate. Convergence describes stability and does not establish pose recovery.</p>") >> html
+	printf "%s", "</table></div><p>First convergence means the first positive criterion detection, even when minimum iterations require further refinement. Reconstruction and refinement wall times are separate." >> html
+	if ("pose_error_10_prior" in case_index) {
+		printf "%s", " For the 10° / 3 px pose-prior arm, <strong>Unavailable</strong> means the starting maps were reused and no separate reconstruction was run." >> html
+	}
+	print(" Convergence describes stability and does not establish pose recovery.</p>") >> html
 	print("<h3>Initial and final raw-map reference agreement</h3><div style=\"overflow-x:auto\"><table><tr><th>Case</th><th>Map</th><th>Direct CC</th><th>Mirrored CC</th><th>Hand</th><th>FSC 0.5 (A)</th><th>FSC 0.143 (A)</th></tr>") >> html
 	reference_rows()
-	print("</table></div><p>Reference trends use retained low-pass iteration maps. Both thresholds share one Y-axis. Sampling endpoints without a crossing are excluded from plotted crossing values and identified in the CSV.</p>") >> html
+	print("</table></div><p>Reference trends use retained postprocessed iteration maps and legacy low-pass maps. The CSV identifies the source map type. Both thresholds share one Y-axis. Sampling endpoints without a crossing are excluded from plotted crossing values and identified in the CSV.</p>") >> html
 	for (i = 1; i <= ncases; i++) {
 		c = cases[i]
 		for (j = 1; j <= niter[c]; j++) {
@@ -444,9 +564,18 @@ function main(file, line, p, i, j, c, dir, k, sha, commitlist, name, svg, figs, 
 	print("<h3>Particle pose recovery</h3><p>Agreement with original estimated poses, modulo D2 symmetry; these are not independent pose truth. No global frame or origin correction is fitted. Statistics use particles active initially and finally. P90 uses the nearest-rank definition.</p><div style=\"overflow-x:auto\"><table><tr><th>Case</th><th>Compared / initially active</th><th>Initial median (deg)</th><th>Final median (deg)</th><th>Initial P90 (deg)</th><th>Final P90 (deg)</th><th>Worst final (deg)</th><th>Improved (%)</th></tr>") >> html
 	for (i = 1; i <= ncases; i++) {
 		c = cases[i]
-		print("<tr>" cell(c) cell(value(compared[c]) " / " value(initially_active[c])) cell(med[c, "initial"]) cell(med[c, "final"]) cell(pctl[c, "initial"]) cell(pctl[c, "final"]) cell(worst[c]) cell(recovery[c]) "</tr>") >> html
+		print("<tr>" cell(c) cell(value(compared[c]) " / " value(initially_active[c])) cell(med[c, "initial"]) cell(med[c, "final"]) cell(pctl[c, "initial"]) cell(pctl[c, "final"]) cell(maximum[c, "final"]) cell(recovery[c]) "</tr>") >> html
 	}
 	print("</table></div>") >> html
+	print("<h3 id=\"particle-shift-recovery\">Particle shift recovery</h3><p>Euclidean length of x/y shift disagreement, in native pixels, against the original estimates in the stored frame. The improvement percentage counts particles whose final shift disagreement is smaller than their initial disagreement. The table uses particles active both initially and finally.</p><div style=\"overflow-x:auto\"><table><tr><th>Case</th><th>Compared</th><th>Initial median (px)</th><th>Final median (px)</th><th>Initial P90 (px)</th><th>Final P90 (px)</th><th>Worst final (px)</th><th>Improved (%)</th></tr>") >> html
+	for (i = 1; i <= ncases; i++) {
+		c = cases[i]
+		print("<tr>" cell(c) cell(compared[c]) cell(med[c, "shift_initial"]) cell(med[c, "shift_final"]) cell(pctl[c, "shift_initial"]) cell(pctl[c, "shift_final"]) cell(maximum[c, "shift_final"]) cell(shift_recovery[c]) "</tr>") >> html
+	}
+	print("</table></div>") >> html
+	joint_improvement()
+	pose_prior_comparison()
+	starting_error_recovery()
 	if (nnotice) {
 		print("<h3>Unavailable supplemental diagnostics</h3><ul>") >> html
 		for (i = 1; i <= nnotice; i++) {
@@ -454,25 +583,29 @@ function main(file, line, p, i, j, c, dir, k, sha, commitlist, name, svg, figs, 
 		}
 		print("</ul>") >> html
 	}
-	prefix = "../comparisons/streptavidin_pose_errors/diagnostics/"
-	split("summary internal_iterations reference_iterations pose_disagreements pose_summary optimizer_counts worker_exits diagnostic_notices", p, " ")
+	campaign = root
+	sub(/^.*\//, "", campaign)
+	gsub(/[^A-Za-z0-9._-]/, "_", campaign)
+	prefix = "../comparisons/" campaign "/diagnostics/"
+	ncsv = split("summary internal_iterations reference_iterations pose_disagreements pose_summary optimizer_counts worker_exits diagnostic_notices shift_summary starting_shift_recovery particle_worsening joint_improvement", p, " ")
 	print("<p>Supporting CSVs: ") >> html
-	for (i = 1; i <= 8; i++) {
+	for (i = 1; i <= ncsv; i++) {
 		print("<a href=\"" prefix p[i] ".csv\">" p[i] "</a> ") >> html
 	}
 	print("</p><p>Optimizer counters sum retained continuous-search records; worker exits are retained terminal records. Missing records are not assumed to be zero.</p>") >> html
 	draw_plot("half", out "/internal_fsc.svg", "Internal half-map FSC", "Resolution (A)", "Iteration")
 	draw_plot("cfar", out "/cfar.svg", "Internal cFAR", "cFAR", "Iteration")
-	draw_plot("reference", out "/reference_fsc.svg", "Reference FSC of retained low-pass maps", "Resolution (A)", "Iteration")
+	draw_plot("reference", out "/reference_fsc.svg", "Reference FSC of retained iteration maps", "Resolution (A)", "Iteration")
+	draw_plot("final_curve", out "/final_reference_fsc.svg", "Final map-to-truth FSC", "FSC", "Spatial frequency (1/Å)")
 	draw_plot("angles", out "/pose_angle_deg.svg", "Angular agreement with original estimates", "D2 angular disagreement (degrees)", "Particle percentile")
 	draw_plot("shifts", out "/pose_shift_px.svg", "Shift agreement with original estimates", "Shift disagreement (pixels)", "Particle percentile")
 	print("<p>Per-particle scatter plots pair initial (X) with final (Y) angular disagreement. Below the diagonal means closer to the original estimate; above means farther away. Axes have equal scale and the same range in every case. All compared particles are plotted; hover for the original particle row and values. Overlapping points can hide density. These are pose-estimate disagreements, not independent truth errors.</p>") >> html
 	print("<style>.pose-figures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.pose-figures svg{width:100%;height:auto}@media(max-width:800px){.pose-figures{grid-template-columns:1fr}}</style><div class=\"pose-figures\">") >> html
-	nfigs = split("internal_fsc cfar reference_fsc pose_angle_deg pose_shift_px", figs, " ")
+	nfigs = split("internal_fsc cfar reference_fsc final_reference_fsc pose_angle_deg pose_shift_px", figs, " ")
 	limit = 0
 	for (i = 1; i <= ncases; i++) {
 		c = cases[i]
-		for (j = 1; j <= compared[c]; j++) {
+		for (j = 1; j <= compared[c] + 0; j++) {
 			if (ai[c, j] > limit) limit = ai[c, j]
 			if (af[c, j] > limit) limit = af[c, j]
 		}
@@ -485,7 +618,7 @@ function main(file, line, p, i, j, c, dir, k, sha, commitlist, name, svg, figs, 
 	}
 	for (i = 1; i <= nfigs; i++) {
 		name = figs[i] ".svg"
-		print("<a href=\"" prefix name "\" title=\"Open full size\">") >> html
+		print("<a id=\"" figs[i] "\" href=\"" prefix name "\" title=\"Open full size\">") >> html
 		file = out "/" name
 		while ((getline line < file) > 0) {
 			print(line) >> html
@@ -552,26 +685,19 @@ function parse_log(c, file, line, p, it, live, v, flag)
 		if (! live) {
 			continue
 		}
-		if (line ~ /RESOLUTION @ FSC=0[.]143[[:space:]]+AVG\/SDEV\/MIN\/MAX:/) {
-			v = line
-			sub(/^.*MAX:[[:space:]]*/, "", v)
-			split(v, p, " ")
-			half143[c, it] = number(p[1])
+		if (match(line, /RESOLUTION @ FSC=(0[.]5|0[.]143)[[:space:]]+AVG\/SDEV\/MIN\/MAX:?[[:space:]]+([^[:space:]]+)/, p) && numeric(p[2])) {
+			if (p[1] == "0.5") {
+				half05[c, it] = number(p[2])
+			} else {
+				half143[c, it] = number(p[2])
+			}
 		}
-		if (line ~ /RESOLUTION @ FSC=0[.]5[[:space:]]+AVG\/SDEV\/MIN\/MAX:/) {
-			v = line
-			sub(/^.*MAX:[[:space:]]*/, "", v)
-			split(v, p, " ")
-			half05[c, it] = number(p[1])
-		}
-		if (line ~ /\(cFAR\) STATE[[:space:]]+1:/) {
-			v = line
-			sub(/^.*1:[[:space:]]*/, "", v)
-			split(v, p, " ")
+		if ((match(line, /\(cFAR\) STATE[[:space:]]+1:[[:space:]]*([^[:space:]]+)/, p) ||
+		     match(line, /FSC \(STATE[[:space:]]+1\).*[,[:space:]]cFAR[[:space:]]+([^[:space:]]+)/, p)) && numeric(p[1])) {
 			cfar[c, it] = number(p[1])
 		}
-		if (line ~ /CONVERGED: (yes|no)/) {
-			flag = (line ~ /CONVERGED: yes/ ? "yes" : "no")
+		if (match(line, /^[[:space:]]*(>>>[[:space:]]*)?CONVERGED:?[[:space:]]+(yes|no)([[:space:],]|$)/, p)) {
+			flag = p[2]
 			if (flag == "yes" && first[c] == "") {
 				first[c] = it
 			}
@@ -593,7 +719,7 @@ function point(kind, series, x, y, n)
 	py[kind, series, n] = y
 }
 
-function pose_metrics(c, initial, final, n, i, k, active, d, a, b, ri, rf, oi, median, p90, improved)
+function pose_metrics(c, initial, final, n, i, k, active, d, a, b, ri, rf, oi, median, p90, improved, shift_improved, change_group)
 {
 	if (! original_ok || ! read_poses(initial, c "i") || ! read_poses(final, c "f")) {
 		note(c, "Pose recovery unavailable: original, initial, or final native poses are missing/invalid")
@@ -636,6 +762,9 @@ function pose_metrics(c, initial, final, n, i, k, active, d, a, b, ri, rf, oi, m
 		si[c, active] = sqrt(d)
 		d = (poses[c "f", i, "x"] - poses["o", i, "x"]) ^ 2 + (poses[c "f", i, "y"] - poses["o", i, "y"]) ^ 2
 		sf[c, active] = sqrt(d)
+		if (sf[c, active] < si[c, active]) shift_improved++
+		change_group = 2 * (b < a) + (sf[c, active] < si[c, active])
+		joint_improved[c, change_group]++
 		print(quote(c) "," i "," a "," b "," si[c, active] "," sf[c, active]) >> (out "/pose_disagreements.csv")
 	}
 	compared[c] = active
@@ -646,7 +775,11 @@ function pose_metrics(c, initial, final, n, i, k, active, d, a, b, ri, rf, oi, m
 	stats(c, "initial", ai, active)
 	stats(c, "final", af, active)
 	recovery[c] = 100 * improved / active
-	print(quote(c) "," initially_active[c] "," active "," med[c, "initial"] "," med[c, "final"] "," pctl[c, "initial"] "," pctl[c, "final"] "," worst[c] "," recovery[c]) >> (out "/pose_summary.csv")
+	print(quote(c) "," initially_active[c] "," active "," med[c, "initial"] "," med[c, "final"] "," pctl[c, "initial"] "," pctl[c, "final"] "," maximum[c, "final"] "," recovery[c]) >> (out "/pose_summary.csv")
+	stats(c, "shift_initial", si, active)
+	stats(c, "shift_final", sf, active)
+	shift_recovery[c] = 100 * shift_improved / active
+	print(quote(c) "," active "," med[c, "shift_initial"] "," med[c, "shift_final"] "," pctl[c, "shift_initial"] "," pctl[c, "shift_final"] "," maximum[c, "shift_final"] "," shift_recovery[c]) >> (out "/shift_summary.csv")
 	distribution(c, ai, active, "angles", 1)
 	distribution(c, af, active, "angles", 2)
 	distribution(c, si, active, "shifts", 1)
@@ -655,7 +788,7 @@ function pose_metrics(c, initial, final, n, i, k, active, d, a, b, ri, rf, oi, m
 
 function quote(s)
 {
-	gsub(/\"/, "\"\"", s)
+	gsub(/"/, "\"\"", s)
 	return ("\"" s "\"")
 }
 
@@ -696,7 +829,7 @@ function read_properties(file, a, line, p)
 	close(file)
 }
 
-function reference_rows(file, line, p, c, it, kind, s, j)
+function reference_rows(file, line, p, c, it, kind, s, j, previous_case, group, row)
 {
 	file = out "/references.tsv"
 	while ((getline line < file) > 0) {
@@ -707,7 +840,7 @@ function reference_rows(file, line, p, c, it, kind, s, j)
 		for (j = 1; j <= 12; j++) {
 			printf("%s%s", quote(p[j]), (j == 12 ? "\n" : ",")) >> (out "/reference_iterations.csv")
 		}
-		if (kind == "iteration_lp") {
+		if (kind ~ /^iteration_/) {
 			ref_seen[c, it] = 1
 			s = 2 * case_index[c] - 1
 			label["reference", s] = c " FSC=0.5"
@@ -720,13 +853,38 @@ function reference_rows(file, line, p, c, it, kind, s, j)
 				point("reference", s + 1, it, p[9] + 0)
 			}
 		} else {
-			print("<tr>" cell(c) cell(kind) cell(p[5]) cell(p[6]) cell(p[7]) cell(crossing(p[8], p[10], p[12])) cell(crossing(p[9], p[11], p[12])) "</tr>") >> html
+			if (c != previous_case) {
+				group++
+				previous_case = c
+			}
+			row = (group % 2 == 0 ? "<tr style=\"background-color:#fff9e6\">" : "<tr>")
+			print(row cell(c) cell(kind) cell(p[5]) cell(p[6]) cell(p[7]) cell(crossing(p[8], p[10], p[12])) cell(crossing(p[9], p[11], p[12])) "</tr>") >> html
+		}
+		if (kind == "final_raw") {
+			truth_fsc05[c] = crossing(p[8], p[10], p[12])
+			truth_fsc143[c] = crossing(p[9], p[11], p[12])
+			final_reference_curve(c, it)
 		}
 		if (p[10] != "crossed" || p[11] != "crossed") {
 			note(c, kind " iteration " it ": FSC threshold not crossed within sampled range; see reference CSV")
 		}
 	}
 	close(file)
+}
+
+# Use the existing docked final-map curves, with no extra native comparisons.
+function final_reference_curve(c, it, file, line, p, s)
+{
+	s = case_index[c]
+	label["final_curve", s] = c
+	dashed["final_curve", s] = (c == "unperturbed_control")
+	file = out "/" c "/" it "_final_raw/truth_fsc.csv"
+	while ((getline line < file) > 0) {
+		split(line, p, ",")
+		if (numeric(p[1]) && p[1] + 0 > 0 && numeric(p[2])) point("final_curve", s, 1 / p[1], p[2] + 0)
+	}
+	close(file)
+	if (! np["final_curve", s]) note(c, "Final map-to-truth FSC curve unavailable")
 }
 
 # SIMPLE passive Z-Y-Z projection matrix, Rz(e3) Ry(e2) Rz(e1).
@@ -761,9 +919,7 @@ function stats(c, phase, data, n, tmp, i)
 	asort(tmp)
 	med[c, phase] = (tmp[int((n + 1) / 2)] + tmp[int((n + 2) / 2)]) / 2
 	pctl[c, phase] = tmp[int((9 * n + 9) / 10)]
-	if (phase == "final") {
-		worst[c] = tmp[n]
-	}
+	maximum[c, phase] = tmp[n]
 }
 
 function value(s)

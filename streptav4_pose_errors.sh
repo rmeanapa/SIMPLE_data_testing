@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepare the streptav4 input used by streptav4.sh, perturb its stored poses,
-# reconstruct each perturbed project, then continue it with refine3D_local
+# reconstruct the control and perturbed projects, then continue them with refine3D_local
 # sequentially (32 CPUs total).
 # Angular bounds are per Euler coordinate; x/y offsets are symmetric pixels per axis.
 # No ground-truth volume is supplied to refinement.
@@ -14,7 +14,8 @@ Usage: bash streptav4_pose_errors.sh [--prepare-only] [RUN_DIR]
 
 Default RUN_DIR: ./streptavidin_pose_errors (must not already exist).
 Uses $simple_exec when set, otherwise simple_exec on PATH. The executable
-must support oriops text I/O and update_project path remapping. Requires Bash, awk and GNU coreutils.
+must support PCG reconstruction, oriops text I/O and update_project path remapping.
+Requires Bash, awk and GNU coreutils.
 
 STREPTAVIDIN_ROOT       Dataset root, as in streptav4.sh.
 SIMPLE_SEED            Reproducible seed (default 20261022).
@@ -29,12 +30,14 @@ initial/ preserves each reconstruction and project before refinement.
 GNU awk (gawk) is required by make_report.sh diagnostics.
 
 Cases (symmetric Euler-coordinate degrees / symmetric added pixels per x,y axis):
-5/1, 10/3, 15/5, 20/7, 25/9.
+Unperturbed control 0/0, then 5/1, 10/3, 15/5, 20/7, 25/9.
+A second 10/3 refinement uses the same reconstructed checkpoint with a pose prior
+(rotation sigma 5 degrees, shift sigma estimated by SIMPLE).
 
 --prepare-only creates the relocated and perturbed projects without refining.
-Each arm first reconstructs recvol_state01.mrc using CC without regularization,
-then runs refine3D_local from that map and the perturbed poses.
-The five arms have their own LOG, reconstruct.log, project, maps and FSC files.
+Each arm reconstructs recvol_state01.mrc with PCG using CC without regularization,
+then runs Cartesian refine3D_local from its saved poses and reference pair.
+Each case has its own LOG, reconstruct.log, project, maps and FSC files.
 runs.tsv records the arm paths, bounds, seed, and completion status.
 For the complete report, pass RUN_DIR to make_report.sh.
 HELP
@@ -125,7 +128,7 @@ export OMP_WAIT_POLICY=PASSIVE OPENBLAS_NUM_THREADS=1
 printf 'Run directory: %s\nExecutable: %s\nSeed: %s\n' "$run_dir" "$simple_executable" "$seed"
 printf 'source_project\t%s\nselected_particles\t%s\nexecutable\t%s\nseed\t%s\nnparts\t%s\nnthr\t%s\n' \
     "$source_project" "$selected_particles" "$simple_executable" "$seed" "$nparts" "$nthr" > "$run_dir/inputs.tsv"
-printf 'requested_maxits\t%s\nshift_error_mode\tsymmetric\n' "$maxits" >> "$run_dir/inputs.tsv"
+printf 'requested_maxits\t%s\nshift_error_mode\tsymmetric\nunperturbed_control\tyes\npose_prior_10\tyes\n' "$maxits" >> "$run_dir/inputs.tsv"
 sha256sum "$simple_executable" "$source_project" "$selected_particles" > "$run_dir/INPUT_SHA256SUMS"
 printf 'testing_commit\t%s\n' "${GITHUB_SHA:-$(git -C "$script_dir" rev-parse HEAD 2>/dev/null || echo unavailable)}" >> "$run_dir/inputs.tsv"
 
@@ -147,35 +150,48 @@ bash "$perturb_script" "$runtime_project" "$seed" >> "$run_dir/preparation/LOG" 
     echo "Pose perturbation failed; see $run_dir/preparation/LOG" >&2; exit 1;
 }
 
-maxima=(5 10 15 20 25)
-shift_maxima=(1 3 5 7 9)
+case_ids=(0 5 10 15 20 25 10_prior)
+maxima=(0 5 10 15 20 25 10)
+shift_maxima=(0 1 3 5 7 9 3)
 arms=()
-statuses=(PREPARED PREPARED PREPARED PREPARED PREPARED)
-for i in "${!maxima[@]}"; do
+statuses=()
+matched_arm=
+for i in "${!case_ids[@]}"; do
     maximum=${maxima[$i]}
-    printf -v name '%02d_refine3D_auto_pose_error_%d' "$((i + 1))" "$maximum"
+    case_id=${case_ids[$i]}
+    printf -v name '%02d_refine3D_auto_pose_error_%s' "$i" "$case_id"
     arm="$run_dir/$name"
     mkdir "$arm"
-    cp -- "$run_dir/preparation/streptav4_runtime_err${maximum}deg_${shift_maxima[$i]}px.simple" "$arm/streptav4.simple"
-    (
-        cd "$arm"
-        "$simple_executable" prg=update_project projfile=streptav4.simple mkdir=no nthr=1
-    ) > "$arm/prepare.log" 2>&1 || { echo "Identity update failed; see $arm/prepare.log" >&2; exit 1; }
+    if [[ "$case_id" == 10_prior ]]; then
+        cp -- "$matched_arm/streptav4.simple" "$arm/streptav4.simple"
+    else
+        source="$runtime_project"
+        if (( maximum != 0 )); then
+            source="$run_dir/preparation/streptav4_runtime_err${maximum}deg_${shift_maxima[$i]}px.simple"
+        fi
+        cp -- "$source" "$arm/streptav4.simple"
+        (
+            cd "$arm"
+            "$simple_executable" prg=update_project projfile=streptav4.simple mkdir=no nthr=1
+        ) > "$arm/prepare.log" 2>&1 || { echo "Identity update failed; see $arm/prepare.log" >&2; exit 1; }
+        if [[ "$case_id" == 10 ]]; then matched_arm="$arm"; fi
+    fi
     arms+=("$arm")
+    statuses+=(PREPARED)
 done
 write_manifest() {
     local index
-    printf 'angle_max_deg\tshift_max_px\tseed\tstatus\tproject\tlog\tfinal_volume\tshift_min_px\n' > "$run_dir/runs.tsv"
+    printf 'angle_max_deg\tshift_max_px\tseed\tstatus\tproject\tlog\tfinal_volume\tshift_min_px\tcase_id\n' > "$run_dir/runs.tsv"
     for index in "${!maxima[@]}"; do
-        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
             "${maxima[$index]}" "${shift_maxima[$index]}" "$seed" "${statuses[$index]}" \
             "${arms[$index]}/streptav4.simple" "${arms[$index]}/LOG" \
-            "${arms[$index]}/rec_final_state01.mrc" "-${shift_maxima[$index]}" >> "$run_dir/runs.tsv"
+            "${arms[$index]}/rec_final_state01.mrc" "$((-shift_maxima[index]))" "${case_ids[$index]}" >> "$run_dir/runs.tsv"
     done
 }
 write_manifest
 if (( prepare_only )); then
-    echo "Prepared five projects; no refinements run. Manifest: $run_dir/runs.tsv"
+    echo "Prepared the control, five perturbations, and matched pose-prior arm. Manifest: $run_dir/runs.tsv"
     exit 0
 fi
 
@@ -193,54 +209,80 @@ export_poses "$run_dir/preparation" streptav4_runtime.simple original_poses.txt
 
 # Keep timing and exit codes beside each case, even when a command fails.
 run_science_step() {
-    local phase=$1 started finished code=0
-    shift
+    local timing=$1 phase=$2 started finished code=0
+    shift 2
     started=$(date -u +%s)
     "$simple_executable" "$@" || code=$?
     finished=$(date -u +%s)
-    printf '%s\t%s\t%s\t%s\t%s\n' "$phase" "$started" "$finished" "$((finished-started))" "$code" >> STEP_TIMING.tsv
+    printf '%s\t%s\t%s\t%s\t%s\n' "$phase" "$started" "$finished" "$((finished-started))" "$code" >> "$timing"
     return "$code"
 }
+# Record the complete reconstruction tree, including optional maps and sidecars.
+# Resolve symlink targets so the manifest verifies the bytes refine3D reads.
+checkpoint_manifest() {
+    find -L initial -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+}
+
 refinement_budget=("maxits=$maxits")
 
 failed=0
-for i in "${!maxima[@]}"; do
+for i in "${!case_ids[@]}"; do
     arm=${arms[$i]}
-    echo "Starting reconstruction and continuous-only refinement: ${maxima[$i]} degrees / ${shift_maxima[$i]} pixels"
+    case_id=${case_ids[$i]}
+    echo "Starting case $case_id: ${maxima[$i]} degrees / ${shift_maxima[$i]} pixels"
     statuses[$i]=RUNNING
     write_manifest
     status=0
     (
         cd "$arm" || exit 1
         project=streptav4.simple
-        printf 'phase\tstarted_epoch\tfinished_epoch\telapsed_seconds\texit_code\n' > STEP_TIMING.tsv
-        printf '>>> PROGRAM: reconstruct3D\n'
-        run_science_step reconstruct prg=reconstruct3D "projfile=$project" \
-            pgrp=d2 mskdiam=80 "nthr=$nthr" "nparts=$nparts" \
-            rec_backend=gridding objfun=cc ml_reg=no postprocess=no mkdir=no \
-            > reconstruct.log 2>&1 || { cat reconstruct.log; exit 1; }
-        cat reconstruct.log
-        if [[ ! -s recvol_state01.mrc ]] || \
-            [[ ! -s recvol_state01_even.mrc ]] || \
-            [[ ! -s recvol_state01_odd.mrc ]] || \
-            ! grep -q 'SIMPLE_RECONSTRUCT3D NORMAL STOP' reconstruct.log || \
-            grep -qE '^ERROR!|ERROR STOP' reconstruct.log; then
-            echo 'ERROR! Starting reconstruction failed or did not produce the merged/even/odd volume set' >&2
-            exit 1
+        timing="$arm/STEP_TIMING.tsv"
+        printf 'phase\tstarted_epoch\tfinished_epoch\telapsed_seconds\texit_code\n' > "$timing" || exit 1
+        prior_args=(cont_prior=none)
+        if [[ "$case_id" == 10_prior ]]; then
+            # Both arms read the same immutable reconstruction, including its provenance.
+            if [[ ! -s "$matched_arm/INITIAL_SHA256SUMS" ]]; then
+                echo 'ERROR! Matched 10° / 3 px checkpoint was not completed' >&2
+                exit 1
+            fi
+            ln -s -- "$matched_arm/initial" initial || exit 1
+            checkpoint_manifest > INITIAL_SHA256SUMS || exit 1
+            if ! cmp -s "$matched_arm/INITIAL_SHA256SUMS" INITIAL_SHA256SUMS; then
+                echo 'ERROR! Matched 10° / 3 px checkpoint changed since the no-prior arm' >&2
+                diff -u "$matched_arm/INITIAL_SHA256SUMS" INITIAL_SHA256SUMS >&2
+                exit 1
+            fi
+            prior_args=(cont_prior=pose cont_prior_rot_sigma=5 cont_prior_shift_sigma=0)
+        else
+            mkdir initial || exit 1
+            cp -- "$project" initial/streptav4.simple || exit 1
+            printf '>>> PROGRAM: reconstruct3D\n'
+            (
+                cd initial || exit 1
+                run_science_step "$timing" reconstruct prg=reconstruct3D "projfile=$project" \
+                    pgrp=d2 mskdiam=80 "nthr=$nthr" "nparts=$nparts" \
+                    objfun=cc ml_reg=no postprocess=no mkdir=no
+            ) > reconstruct.log 2>&1 || { cat reconstruct.log; exit 1; }
+            cat reconstruct.log
+            if [[ ! -s initial/recvol_state01.mrc || ! -s initial/recvol_state01_even.mrc ||
+                  ! -s initial/recvol_state01_odd.mrc ]] ||
+                ! grep -q 'SIMPLE_RECONSTRUCT3D NORMAL STOP' reconstruct.log ||
+                grep -qE '^ERROR!|ERROR STOP' reconstruct.log; then
+                echo 'ERROR! Starting reconstruction failed or did not produce the merged/even/odd volume set' >&2
+                exit 1
+            fi
+            export_poses "$arm/initial" streptav4.simple poses.txt || exit 1
+            checkpoint_manifest > INITIAL_SHA256SUMS || exit 1
         fi
-        # Immutable input checkpoint, including unfiltered map and available halves.
-        mkdir initial || exit 1
-        cp -- "$project" initial/streptav4.simple || exit 1
-        cp -- recvol_state01*.mrc initial/ || exit 1
-        sha256sum initial/* > INITIAL_SHA256SUMS || exit 1
-        export_poses "$arm/initial" streptav4.simple poses.txt || exit 1
+
+        start=$(cd initial && pwd -P) || exit 1
+        cp -- "$start/streptav4.simple" "$project" || exit 1
         printf '>>> PROGRAM: refine3D_local\n'
-        # Reuse this arm's directory so final maps and FSCs stay at the paths
-        # consumed by the report; retain the requested intermediate volumes.
-        run_science_step refine prg=refine3D_local \
+        # reconstruct3D with mkdir=no does not register the map in the project.
+        run_science_step "$timing" refine prg=refine3D_local refine=cont "${prior_args[@]}" \
             pgrp=d2 mskdiam=80 "nthr=$nthr" "nparts=$nparts" \
-            "projfile=$project" vol1=recvol_state01.mrc "${refinement_budget[@]}" \
-            rec_backend=gridding keepvol=yes mkdir=no
+            "projfile=$project" "vol1=$start/recvol_state01.mrc" "${refinement_budget[@]}" \
+            keepvol=yes mkdir=no
     ) > "$arm/LOG" 2>&1 || status=$?
     actual_iterations=$(awk '/>>> ITERATION[[:space:]]+[0-9]+[[:space:]]*$/ {n=$NF} END {print n+0}' "$arm/LOG")
     if (( status == 0 )) && [[ -s "$arm/rec_final_state01.mrc" ]] && \
@@ -259,7 +301,7 @@ for i in "${!maxima[@]}"; do
         fi
     fi
     write_manifest
-    echo "Finished ${maxima[$i]} case: ${statuses[$i]}"
+    echo "Finished case $case_id: ${statuses[$i]}"
 done
 echo "Run manifest: $run_dir/runs.tsv"
 exit "$failed"

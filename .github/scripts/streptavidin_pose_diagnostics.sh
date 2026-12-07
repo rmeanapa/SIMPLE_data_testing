@@ -22,7 +22,7 @@ shopt -s nullglob
 notice() { printf '%s\t%s\n' "$case_name" "$1" >> "$out/collector_notices.tsv"; }
 
 compare_map() {
-    local iteration=$1 kind=$2 volume=$3 work result direct mirrored hand f05 f143 crossing
+    local iteration=$1 kind=$2 volume=$3 work result direct mirrored hand f05 f143 crossing05 crossing0143 endpoint
     if [[ ! -f $volume ]]; then
         notice "Reference FSC unavailable: missing $volume"
         return
@@ -35,19 +35,27 @@ compare_map() {
         return
     fi
     result=$(tail -n 1 "$work/comparison.log")
-    if [[ $result != *'|'*'|'*'|'*'|'* ]]; then
+    IFS='|' read -r direct mirrored hand f05 f143 crossing05 crossing0143 endpoint <<< "$result"
+    if [[ -z $crossing05 || -z $crossing0143 || -z $endpoint ]]; then
         notice "Incomplete reference comparison; see $work/comparison.log"
         return
     fi
-    IFS='|' read -r direct mirrored hand f05 f143 <<< "$result"
-    crossing=$(gawk -v mode=curve -v curve="$work/truth_fsc.csv" -f "$awk_script")
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
-        "$case_name" "$iteration" "$kind" "$volume" "$direct" "$mirrored" "$hand" "$f05" "$f143" "$crossing" >> "$out/references.tsv"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$case_name" "$iteration" "$kind" "$volume" "$direct" "$mirrored" "$hand" "$f05" "$f143" \
+        "$crossing05" "$crossing0143" "$endpoint" >> "$out/references.tsv"
 }
 
-for angle in 5 10 15 20 25; do
-    candidates=("$root/"*_refine3D_auto_pose_error_"$angle")
-    case_name="pose_error_$angle"
+cases=(5 10 15 20 25)
+if grep -Fxq $'pose_prior_10\tyes' "$root/inputs.tsv" 2>/dev/null; then
+    cases=(5 10 10_prior 15 20 25)
+fi
+if grep -Fxq $'unperturbed_control\tyes' "$root/inputs.tsv" 2>/dev/null; then
+    cases=(0 "${cases[@]}")
+fi
+for case_id in "${cases[@]}"; do
+    candidates=("$root/"*_refine3D_auto_pose_error_"$case_id")
+    case_name="pose_error_$case_id"
+    if [[ "$case_id" == 0 ]]; then case_name=unperturbed_control; fi
     if (( ${#candidates[@]} != 1 )) || [[ ! -d ${candidates[0]} ]]; then
         printf '%s\t-\n' "$case_name" >> "$out/case_index.tsv"
         continue
@@ -66,15 +74,21 @@ for angle in 5 10 15 20 25; do
         last_iteration=$(gawk '/>>> ITERATION +[0-9]+ *$/ {n=$NF} END {print n+0}' "$dir/LOG")
     fi
     compare_map 0 initial_raw "$dir/initial/recvol_state01.mrc"
-    maps=("$dir"/recvol_state01_iter*_lp.mrc)
-    # Version sort keeps iter2 before iter10, with or without zero padding.
-    if (( ${#maps[@]} )); then
-        while IFS= read -r path; do
+    declare -A iteration_maps=() iteration_types=()
+    # A current display takes precedence when both current and legacy files survive.
+    for suffix in lp pproc pproc_nu; do
+        for path in "$dir"/recvol_state01_iter*_"$suffix".mrc; do
             name=${path##*/}
-            [[ $name =~ ^recvol_state01_iter([0-9]+)_lp.mrc$ ]] || continue
+            [[ $name =~ ^recvol_state01_iter([0-9]+)_${suffix}\.mrc$ ]] || continue
             iteration=$((10#${BASH_REMATCH[1]}))
-            compare_map "$iteration" iteration_lp "$path"
-        done < <(printf '%s\n' "${maps[@]}" | sort -V)
+            iteration_maps[$iteration]=$path
+            iteration_types[$iteration]="iteration_$suffix"
+        done
+    done
+    if (( ${#iteration_maps[@]} )); then
+        while IFS= read -r iteration; do
+            compare_map "$iteration" "${iteration_types[$iteration]}" "${iteration_maps[$iteration]}"
+        done < <(printf '%s\n' "${!iteration_maps[@]}" | sort -n)
     fi
     compare_map "$last_iteration" final_raw "$dir/rec_final_state01.mrc"
 done
