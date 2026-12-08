@@ -81,7 +81,7 @@ jq -r --arg server "${GITHUB_SERVER_URL:-https://github.com}" \
     "<title>SIMPLE top-k reconstruction comparison</title>",
     "<style>body{font:16px system-ui;max-width:1100px;margin:2rem auto;padding:0 1rem;color:#172033}table{border-collapse:collapse;width:100%;margin:1rem 0}th,td{padding:.65rem;text-align:left;border-bottom:1px solid #ddd}.incomplete{background:#fff0ef}.scroll{overflow-x:auto}a{color:#185abc}code{overflow-wrap:anywhere}</style>",
     "<a href=\"../\">All SIMPLE reports</a><h1>Top-k reconstruction comparison</h1>",
-    "<p>β-galactosidase, apoferritin, and proteasome; topk=1, 3, 5, 10. Both solve3D and refine3D_auto use the gridding backend.</p>",
+    "<p>β-galactosidase, apoferritin, and proteasome at topk=1, 3, 5, 10. Current SIMPLE builds use PCG reconstruction.</p>",
     "<p>Each dataset is prepared once. The solve3D arms share prepared input; every refinement arm starts from the topk=1 solve3D project. The initial seed is shared; extra pose draws can change later random draws.</p>",
     "<p>FSC resolutions are final logged half-map estimates in Å (lower is better). Missing values are shown explicitly. Times include the complete invocation.</p>",
     "<p>Generated \(.generated_at|esc). <a href=\"metrics.tsv\">Download metrics</a> · <a href=\"results.json\">Run metadata</a></p>",
@@ -92,6 +92,7 @@ jq -r --arg server "${GITHUB_SERVER_URL:-https://github.com}" \
         "<h2>\($dataset) — \([$rows[]|select(.status|startswith("complete"))]|length)/8 completed</h2>",
         "<p>Campaign status: \($manifest.status // "not started"|esc). \($manifest.error // ""|esc)</p>",
         (if $manifest!={} then "<p>Seed \($manifest.seed|esc); binary SHA-256 <code>\($manifest.binary_sha256|esc)</code>. <a href=\"\($dataset)-campaign.json\">Campaign manifest</a></p>" else empty end),
+        (if $manifest.rec_backend then "<p>Reconstruction backend <code>\($manifest.rec_backend|esc)</code></p>" else empty end),
         "<div class=\"scroll\"><table><thead><tr><th>Workflow</th><th>topk</th><th>Status</th><th>FSC=0.5 (Å)</th><th>FSC=0.143 (Å)</th><th>Time (min)</th><th>Log</th></tr></thead><tbody>",
         ($rows[] | "<tr\(if .status=="complete" then "" else " class=\"incomplete\"" end)>" +
           ([.program,.topk,.status,(.fsc05|show),(.fsc0143|show),

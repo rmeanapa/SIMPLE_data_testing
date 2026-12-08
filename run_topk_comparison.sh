@@ -62,7 +62,7 @@ initial_manifest=$(jq -n --arg build "$build" --arg checkout "$checkout" \
     --arg hash "$binary_sha256" --arg mode "$mode" --argjson seed "$seed" \
     --argjson datasets "$dataset_json" --arg started "$(date -u +%FT%TZ)" \
     '{build:$build, checkout:$checkout, binary_sha256:$hash, mode:$mode, seed:$seed,
-      datasets:$datasets, topk:[1,3,5,10], rec_backend:"gridding", started_at:$started,
+      datasets:$datasets, topk:[1,3,5,10], rec_backend:"default", started_at:$started,
       refinement_start:"common topk=1 solve3D project", status:"prepared", results:[]}')
 if (( dry_run )); then printf '%s\n' "$initial_manifest"; exit 0; fi
 mkdir -p -- "$(dirname -- "$output")"
@@ -138,7 +138,7 @@ for dataset in "${datasets[@]}"; do
                 source=$baseline
                 marker='SIMPLE_REFINE3D NORMAL STOP'
             fi
-            arguments+=("topk=$k" rec_backend=gridding "projfile=$source" mkdir=yes)
+            arguments+=("topk=$k" "projfile=$source" mkdir=yes)
             update_manifest --arg status "running $dataset $program topk=$k" '.status=$status'
             started=$SECONDS
             run_logged "$arm" "$arm/LOG" simple_exec "${arguments[@]}"

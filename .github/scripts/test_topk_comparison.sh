@@ -15,7 +15,8 @@ simple_exec prg=solve3D pgrp=d2 >> LOG 2>&1
 simple_exec prg=refine3D_auto pgrp=d2 >> LOG 2>&1
 RECIPE
 bash "$root/run_topk_comparison.sh" "$work/dry" --build "$work/build" --dry-run > "$work/dry.json"
-jq -e '.datasets==["betagal","apof","proteasome"] and .topk==[1,3,5,10]' "$work/dry.json" >/dev/null
+jq -e '.datasets==["betagal","apof","proteasome"] and .topk==[1,3,5,10]
+    and .rec_backend=="default"' "$work/dry.json" >/dev/null
 [[ ! -e $work/dry ]] || fail 'Dry run created output'
 simple_exec() {
     local word program=''
@@ -33,14 +34,17 @@ simple_exec() {
 export -f simple_exec
 export MOCK_CALLS="$work/calls.tsv"
 bash "$root/run_topk_comparison.sh" "$work/output" --checkout "$work/recipes" --build "$work/build" --datasets betagal > "$work/run.log" 2>&1
-jq -e '.status=="complete" and (.results|length)==8 and
+jq -e '.status=="complete" and .rec_backend=="default" and (.results|length)==8 and
     [.results[].topk]==[1,3,5,10,1,3,5,10]' "$work/output/campaign.json" >/dev/null
 # Check actual command arguments, shared starts, backend, and seed.
 awk -F '\t' '
   NR==1 {seed=$1; next}
-  {if($1!=seed)exit 1; n++; split($2,args," "); source=""; backend="";
-   for(i in args){if(args[i]~/^projfile=/)source=args[i];if(args[i]=="rec_backend=gridding")backend=1}
-   if(!backend || source=="")exit 1;
+  {if($1!=seed)exit 1; n++; split($2,args," "); source="";
+   for(i in args){
+     if(args[i]~/^projfile=/)source=args[i]
+     if(args[i]~/^rec_backend=/)exit 1
+   }
+   if(source=="")exit 1;
    group=n<=4?1:2;if(!(group in starts))starts[group]=source;else if(starts[group]!=source)exit 1}
   END {if(n!=8)exit 1}
 ' "$MOCK_CALLS" || fail 'Incorrect paired starts, seed, or backend'
@@ -64,13 +68,14 @@ LOG
     if [[ $k == 3 ]]; then echo 'ERROR STOP fixture failure' >> "$arm/LOG"; fi
     if [[ $k == 5 ]]; then echo 'SIMPLE_SOLVE3D NORMAL STOP' > "$arm/LOG"; fi
 done
-jq -n '{status:"failed",error:"<fixture>",seed:20261029,binary_sha256:"fixture-hash",
+jq -n '{status:"failed",error:"<fixture>",seed:20261029,binary_sha256:"fixture-hash",rec_backend:"gridding",
     results:[{program:"solve3D",topk:1,seconds:120},{program:"solve3D",topk:5,seconds:120}]}' > "$work/campaign/betagal/campaign.json"
 bash "$script_dir/topk_report.sh" "$work/campaign" "$work/site"
 jq -e '(.results|length)==24 and .results[0].fsc05==4.25 and .results[0].fsc0143==3.5 and
     .results[1].status=="failed" and .results[1].fsc05=="" and
     .results[2].status=="complete; FSC unavailable" and .results[3].status=="missing"' "$work/site/results.json" >/dev/null
 grep -q '&lt;fixture&gt;' "$work/site/index.html"
+grep -Fq 'Reconstruction backend <code>gridding</code>' "$work/site/index.html"
 grep -q '2/8 completed' "$work/site/index.html"
 [[ -z $(find "$work/site" -name '*.mrc' -print -quit) ]] || fail 'Volume copied to webpage'
 bash "$script_dir/topk_report.sh" "$work/absent" "$work/empty-site"
