@@ -3137,8 +3137,8 @@ pose_cont_final_fsc() {
   local arm="$1"
   if [[ -s "$arm/rec_final_state01_fsc.tsv" ]]; then
     awk '
-      /^# automsk_FSC0[.]500=crossed[[:space:]]/ && $NF + 0 > 0 { fsc05 = $NF }
-      /^# automsk_FSC0[.]143=crossed[[:space:]]/ && $NF + 0 > 0 { fsc0143 = $NF }
+      /^# (automsk_)?FSC0[.]500=crossed[[:space:]]/ && $NF + 0 > 0 { fsc05 = $NF }
+      /^# (automsk_)?FSC0[.]143=crossed[[:space:]]/ && $NF + 0 > 0 { fsc0143 = $NF }
       END { printf "%s|%s\n", fsc05, fsc0143 }
     ' "$arm/rec_final_state01_fsc.tsv"
   elif [[ -s "$arm/RESOLUTION_FINAL_STATE01" ]]; then

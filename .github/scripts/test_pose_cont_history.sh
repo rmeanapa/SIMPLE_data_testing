@@ -149,6 +149,19 @@ printf 'arm\tfsc05\tfsc0143\tsource\ndefault\t\t3.250000000E+00\tfinal\nyes\t4.0
 bash "$script_dir/../../make_report.sh" --pose-cont-metrics "$metrics_root" > "$work/actual.tsv"
 diff -u "$work/expected.tsv" "$work/actual.tsv"
 
+# Current final half-map delivery uses FSC headers without the automsk_ prefix.
+cat > "$metrics_root/01_refine3D_auto_pose_cont_default/rec_final_state01_fsc.tsv" <<'FSC'
+# FSC0.500=crossed   3.869767189E+00
+# FSC0.143=crossed   3.361616135E+00
+FSC
+cat > "$metrics_root/01_refine3D_auto_pose_cont_only/rec_final_state01_fsc.tsv" <<'FSC'
+# FSC0.500=through_nyquist 2.000000000E+00
+# FSC0.143=absent NA
+FSC
+printf 'arm\tfsc05\tfsc0143\tsource\ndefault\t3.869767189E+00\t3.361616135E+00\tfinal\nyes\t4.00\t\tfinal\nonly\t\t\tfinal\n' > "$work/expected.tsv"
+bash "$script_dir/../../make_report.sh" --pose-cont-metrics "$metrics_root" > "$work/actual.tsv"
+diff -u "$work/expected.tsv" "$work/actual.tsv"
+
 # Exercise the actual campaign guard with native, legacy and empty FSC files.
 filetab_movs.pl() { :; }
 simple_exec() {
