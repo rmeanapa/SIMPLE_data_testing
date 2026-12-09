@@ -89,9 +89,6 @@ jobs:
           path: site/betagal_pose_cont
       - name: Package and check the complete Pages site
         run: bash .github/scripts/package_report_site.sh site pages
-      - uses: actions/upload-pages-artifact@v4
-        with:
-          path: pages
       - name: Deploy betagal_pose_cont webpage
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: ./.github/actions/deploy-report-site

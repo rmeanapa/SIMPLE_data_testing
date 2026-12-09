@@ -1,0 +1,37 @@
+name: Deploy report site
+description: Upload the prepared Pages site and deploy the artifact from this attempt.
+outputs:
+  page_url:
+    description: URL of the deployed Pages site.
+    value: ${{ steps.deploy.outputs.page_url }}
+runs:
+  using: composite
+  steps:
+    - name: Upload Pages artifact
+      id: upload
+      uses: actions/upload-pages-artifact@v4
+      with:
+        path: pages
+        name: github-pages-${{ github.run_attempt }}
+    - name: Wait for the uploaded artifact to appear
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+        PAGES_ARTIFACT_ID: ${{ steps.upload.outputs.artifact_id }}
+      run: |
+        . "$GITHUB_WORKSPACE/.github/scripts/github_actions_api.sh"
+        endpoint="$api_root/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages-$GITHUB_RUN_ATTEMPT"
+        for attempt in {1..12}; do
+          sleep 5
+          if api_get "$endpoint" --max-time 5 |
+            jq -e --argjson id "$PAGES_ARTIFACT_ID" 'any(.artifacts[]; .id == $id and .expired == false)' > /dev/null; then
+            exit 0
+          fi
+        done
+        echo "::error::Uploaded Pages artifact $PAGES_ARTIFACT_ID is missing from this run's artifact list."
+        exit 1
+    - name: Deploy Pages artifact
+      id: deploy
+      uses: actions/deploy-pages@v4
+      with:
+        artifact_name: github-pages-${{ github.run_attempt }}
