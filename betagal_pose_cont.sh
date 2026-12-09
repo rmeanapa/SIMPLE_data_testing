@@ -86,7 +86,7 @@ run_refine3D_arm() (
     } >> "$arms_root/LOG" || return
     if (( status != 0 )); then
         echo "ERROR: $arm exited with status $status; inspect $PWD/LOG" >&2
-    elif [[ ! -s RESOLUTION_FINAL_STATE01 ]]; then
+    elif [[ ! -s rec_final_state01_fsc.tsv && ! -s RESOLUTION_FINAL_STATE01 ]]; then
         echo "ERROR: $arm produced no final FSC report; inspect $PWD/LOG" >&2
         status=1
     fi

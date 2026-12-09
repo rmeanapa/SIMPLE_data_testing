@@ -48,7 +48,7 @@ if package "$work/unsafe.zip" "$work/unsafe-web" > "$work/error" 2>&1; then fail
 grep -q 'Unsafe artifact path' "$work/error"
 
 # Two pages of unsorted API metadata, including newer expired and older live copies.
-printf '[{"artifacts":[]},{"artifacts":[' > "$work/artifacts.json"
+printf '{"artifacts":[' > "$work/artifacts.json"
 separator=''
 id=10
 for slug in main streptavidin betagal_pose_cont streptavidin_pose_errors topk_comparison snr005_nightly; do
@@ -64,22 +64,44 @@ for slug in main streptavidin betagal_pose_cont streptavidin_pose_errors topk_co
     separator=,
     id=$((id+1))
 done
-printf ']}]\n' >> "$work/artifacts.json"
-MOCK_GITHUB=$work
-GH_REPO=example/testing
-export MOCK_GITHUB GH_REPO
+printf ']}\n' >> "$work/artifacts.json"
+export MOCK_GITHUB=$work GITHUB_REPOSITORY=example/testing GITHUB_TOKEN=fixture
+unset GH_REPO GH_TOKEN
 # Export a Bash function so the mock also works on systems with noexec /tmp.
-gh() {
-    if [[ " $* " == *' --paginate '* ]]; then
-        [[ " $* " == *' --slurp '* ]] || return 1
-        cat "$MOCK_GITHUB/artifacts.json"
-    else
-        local endpoint=${!#} artifact_id
-        artifact_id=${endpoint%/zip}; artifact_id=${artifact_id##*/}
-        cat "$MOCK_GITHUB/$artifact_id.zip"
-    fi
+gh() { echo 'gh must not be called' >&2; return 127; }
+curl() {
+    local headers='' output='' endpoint=${!#} artifact_id authorization
+    IFS= read -r authorization
+    [[ " $* " == *' --location '* && " $* " == *' --fail '* &&
+       " $* " == *' --header @- '* && $authorization == 'Authorization: Bearer fixture' ]] || return 1
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --dump-header) headers=$2; shift 2 ;;
+            --output) output=$2; shift 2 ;;
+            *) shift ;;
+        esac
+    done
+    case $endpoint in
+        https://api.github.com/repos/example/testing/actions/artifacts\?per_page=100)
+            printf 'link: <https://api.github.com/repositories/123/actions/artifacts?per_page=100&page=2>; rel="next"\r\n' > "$headers"
+            printf '{"artifacts":[]}\n' ;;
+        https://api.github.com/repositories/123/actions/artifacts\?per_page=100\&page=2)
+            : > "$headers"
+            cat "$MOCK_GITHUB/artifacts.json" ;;
+        https://api.github.com/repos/example/testing/actions/artifacts/*/zip)
+            artifact_id=${endpoint%/zip}; artifact_id=${artifact_id##*/}
+            [[ -n $output ]] || return 1
+            case $artifact_id in
+                97) printf 403; return 22 ;;
+                98) printf 410; return 22 ;;
+                99) printf 404; return 22 ;;
+            esac
+            cp "$MOCK_GITHUB/$artifact_id.zip" "$output" || return
+            printf 200 ;;
+        *) echo "Unexpected test API URL: $endpoint" >&2; return 1 ;;
+    esac
 }
-export -f gh
+export -f gh curl
 index=0
 for own in main main streptavidin betagal_pose_cont streptavidin_pose_errors topk_comparison snr005_nightly; do
     site="$work/site-$index"
@@ -102,11 +124,35 @@ for own in main main streptavidin betagal_pose_cont streptavidin_pose_errors top
     [[ -z $(find "$work/pages-$index" -name '*.mrc' -print -quit) ]] || fail 'Legacy volume restored'
     index=$((index+1))
 done
-printf '[{"artifacts":[]}]\n' > "$work/artifacts.json"
+bash "$script_dir/restore_report_sites.sh" "$work/main-only" --main-only
+[[ $(cat "$work/main-only/index.html") == 'latest main' ]] || fail 'Main-only recovery missed the main report'
+[[ ! -e "$work/main-only/streptavidin" ]] || fail 'Main-only recovery restored a peer'
+
+jq '.artifacts += [
+    {"id":98,"name":"streptavidin-report-site","expired":false,"created_at":"2026-10-28"},
+    {"id":99,"name":"streptavidin-report-site","expired":false,"created_at":"2026-10-28"}]' \
+    "$work/artifacts.json" > "$work/stale.json"
+mv "$work/stale.json" "$work/artifacts.json"
+bash "$script_dir/restore_report_sites.sh" "$work/fallback" main > "$work/fallback.log" 2>&1
+grep -q 'artifact 99 .* (HTTP 404)' "$work/fallback.log"
+grep -q 'artifact 98 .* (HTTP 410)' "$work/fallback.log"
+[[ $(cat "$work/fallback/streptavidin/index.html") == 'latest streptavidin' ]] || fail 'Unavailable artifacts blocked a live copy'
+
+printf '{"artifacts":[]}\n' > "$work/artifacts.json"
 bash "$script_dir/restore_report_sites.sh" "$work/first" streptavidin
 grep -q 'href="streptavidin/"' "$work/first/index.html"
-printf '[{"artifacts":[{"id":99,"name":"streptavidin-report-site","expired":false,"created_at":"2026-10-27"}]}]\n' > "$work/artifacts.json"
+if bash "$script_dir/restore_report_sites.sh" "$work/missing-main" --main-only > "$work/error" 2>&1; then
+    fail 'Main-only recovery allowed a missing main report'
+fi
+[[ ! -e "$work/missing-main/index.html" ]] || fail 'Main-only recovery created a placeholder'
+printf '{"artifacts":[{"id":99,"name":"streptavidin-report-site","expired":false,"created_at":"2026-10-27"}]}\n' > "$work/artifacts.json"
 if bash "$script_dir/restore_report_sites.sh" "$work/failed" main > "$work/error" 2>&1; then
     fail 'Failed download allowed publication'
 fi
+grep -q 'No downloadable report artifact for streptavidin' "$work/error"
+printf '{"artifacts":[{"id":97,"name":"streptavidin-report-site","expired":false,"created_at":"2026-10-28"},{"id":11,"name":"streptavidin-report-site","expired":false,"created_at":"2026-10-27"}]}\n' > "$work/artifacts.json"
+if bash "$script_dir/restore_report_sites.sh" "$work/forbidden" main > "$work/error" 2>&1; then
+    fail 'Authorization error allowed publication'
+fi
+grep -q 'Could not download streptavidin report artifact 97 (HTTP 403)' "$work/error"
 echo 'Report packaging and all publisher restoration checks passed.'

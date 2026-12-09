@@ -140,6 +140,7 @@ cat > "$metrics_root/01_refine3D_auto_pose_cont_yes/RESOLUTION_FINAL_STATE01" <<
 >>> RESOLUTION AT FSC=0.500 DETERMINED TO: 4.00
 >>> RESOLUTION AT FSC=0.143 DETERMINED TO: 2.00
 FSC
+: > "$metrics_root/01_refine3D_auto_pose_cont_yes/rec_final_state01_fsc.tsv"
 cat > "$metrics_root/01_refine3D_auto_pose_cont_only/rec_final_state01_fsc.tsv" <<'FSC'
 # automsk_FSC0.500=through_nyquist 2.000000000E+00
 # automsk_FSC0.143=absent NA
@@ -147,4 +148,38 @@ FSC
 printf 'arm\tfsc05\tfsc0143\tsource\ndefault\t\t3.250000000E+00\tfinal\nyes\t4.00\t\tfinal\nonly\t\t\tfinal\n' > "$work/expected.tsv"
 bash "$script_dir/../../make_report.sh" --pose-cont-metrics "$metrics_root" > "$work/actual.tsv"
 diff -u "$work/expected.tsv" "$work/actual.tsv"
-echo 'Pose history pagination, attempt identity, failure retention, partial metrics, and measured FSC checks passed.'
+
+# Exercise the actual campaign guard with native, legacy and empty FSC files.
+filetab_movs.pl() { :; }
+simple_exec() {
+    case $1 in
+        prg=solve3D)
+            mkdir 9_solve3D
+            printf 'project\n' > 9_solve3D/betagal.simple
+            printf 'SIMPLE_SOLVE3D NORMAL STOP\n' ;;
+        prg=refine3D_auto|prg=refine3D_local)
+            case $PWD in
+                *_default) printf '# automsk_FSC0.143=crossed 3.25\n' > rec_final_state01_fsc.tsv ;;
+                *_yes) printf 'RESOLUTION AT FSC=0.143 DETERMINED TO: 3.25\n' > RESOLUTION_FINAL_STATE01 ;;
+                *_only)
+                    if [[ ${MOCK_EMPTY_FSC:-no} == yes ]]; then
+                        : > rec_final_state01_fsc.tsv
+                    else
+                        printf '# automsk_FSC0.143=absent NA\n' > rec_final_state01_fsc.tsv
+                    fi ;;
+            esac ;;
+    esac
+}
+filetab_mrc.pl() { :; }
+export -f simple_exec filetab_movs.pl filetab_mrc.pl
+mkdir "$work/valid-campaign" "$work/missing-fsc"
+(cd "$work/valid-campaign" && bash "$script_dir/../../betagal_pose_cont.sh")
+for status in "$work/valid-campaign"/betagal_pose_cont/*_pose_cont_*/ARM_STATUS; do
+    [[ $(<"$status") == complete ]] || fail 'An arm with an FSC file failed'
+done
+if (cd "$work/missing-fsc" && MOCK_EMPTY_FSC=yes bash "$script_dir/../../betagal_pose_cont.sh") > "$work/campaign.log" 2>&1; then
+    fail 'Campaign accepted an empty FSC file'
+fi
+grep -q 'produced no final FSC report' "$work/campaign.log"
+[[ $(<"$work/missing-fsc/betagal_pose_cont/12_refine3D_auto_pose_cont_only/ARM_STATUS") == error ]] || fail 'Missing FSC arm was not marked as failed'
+echo 'Pose history and campaign FSC checks passed.'

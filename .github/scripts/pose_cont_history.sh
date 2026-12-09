@@ -2,10 +2,8 @@
 # Read published Actions metrics and add the FSC history report.
 set -euo pipefail
 [[ $# == 1 ]] || { echo "Usage: $0 REPORT_SITE_DIRECTORY" >&2; exit 2; }
-: "${GH_REPO:?Set GH_REPO to owner/repository}"
-export GH_TOKEN=${GH_TOKEN:-${GITHUB_TOKEN:-}}
-: "${GH_TOKEN:?Set GH_TOKEN or GITHUB_TOKEN to read Actions history}"
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+. "$script_dir/github_actions_api.sh"
 site=$(realpath -- "$1")
 [[ -f $site/index.html ]] || { echo 'Current report is missing' >&2; exit 1; }
 for target in "$site/index.html" "$site/reports/report_betagal_pose_cont.html"; do
@@ -15,43 +13,6 @@ for target in "$site/index.html" "$site/reports/report_betagal_pose_cont.html"; 
 done
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-api_root="${GITHUB_API_URL:-https://api.github.com}/repos/$GH_REPO"
-api_get() {
-    # curl drops Authorization when GitHub redirects archive downloads to its
-    # signed object-storage URL. Do not add --location-trusted here.
-    curl --fail --silent --show-error --location \
-        --header 'Accept: application/vnd.github+json' \
-        --header "Authorization: Bearer $GH_TOKEN" \
-        --header 'X-GitHub-Api-Version: 2022-11-28' "$@"
-}
-pages() {
-    local url="$api_root/$1" headers body separator=''
-    printf '['
-    while [[ -n $url ]]; do
-        headers=$(mktemp "$work/api-headers.XXXXXXXX") || return
-        body=$(mktemp "$work/api-page.XXXXXXXX") || return
-        api_get --dump-header "$headers" "$url" > "$body" || return
-        jq -e 'type=="object"' "$body" >/dev/null || return
-        printf '%s' "$separator"
-        cat "$body"
-        separator=,
-        url=$(tr -d '\r' < "$headers" | awk '
-            tolower($1)=="link:" {
-                sub(/^[^:]*:[[:space:]]*/, "")
-                count=split($0, links, ",")
-                for (i=1; i<=count; i++) {
-                    if (links[i] ~ /rel="next"/) {
-                        sub(/^[[:space:]]*</, "", links[i])
-                        sub(/>.*/, "", links[i])
-                        print links[i]
-                        exit
-                    }
-                }
-            }
-        ')
-    done
-    printf ']\n'
-}
 metrics_json() {
     jq -Rn '
         def positive: try (tonumber | isfinite and .>0) catch false;
@@ -93,7 +54,7 @@ merge_history() {
     mv -- "$work/merged.json" "$work/records.json"
 }
 
-pages 'actions/workflows/betagal_pose_cont_test.yml/runs?per_page=100' > "$work/run-pages.json"
+api_pages 'actions/workflows/betagal_pose_cont_test.yml/runs?per_page=100' > "$work/run-pages.json"
 jq '[.[].workflow_runs[]]' "$work/run-pages.json" > "$work/listed-runs.json"
 # The run list includes active retries but only carries the latest attempt.
 # Fetch earlier outcomes even when the latest attempt is still running.
@@ -126,7 +87,7 @@ while IFS= read -r row; do
         all(["default","yes","only"][]; . as $arm |
             $m[$arm].source=="error" or (($m[$arm].fsc05|positive) and ($m[$arm].fsc0143|positive)))
     ' "$work/records.json" >/dev/null; then
-        if pages "actions/runs/$id/artifacts?per_page=100" > "$work/artifact-pages.json"; then
+        if api_pages "actions/runs/$id/artifacts?per_page=100" > "$work/artifact-pages.json"; then
             jq -r '.[].artifacts[] | select(.expired==false and .name=="betagal_pose_cont-report-site") | .id' \
                 "$work/artifact-pages.json" > "$work/report-ids"
             while IFS= read -r report; do
@@ -203,7 +164,7 @@ TZ=UTC LC_ALL=C awk -f "$script_dir/pose_cont_history.awk" "$work/graph.tsv" > "
 {
     printf '%s\n' '<section id="pose-cont-history"><h2>Actions history</h2>' \
         '<p>This snapshot shows completed runs and the run that generated this page. Failed arms show an error when recorded. Missing FSC values appear as unavailable. The table shows the latest 10 runs and the plot shows the latest 20.</p>'
-    jq -nr --arg repo "$GH_REPO" '"<p>See <a href=\"https://github.com/\($repo|@html)/actions/workflows/betagal_pose_cont_test.yml\">live workflow status in GitHub Actions</a> for later runs.</p>"'
+    jq -nr --arg repo "$actions_repository" '"<p>See <a href=\"https://github.com/\($repo|@html)/actions/workflows/betagal_pose_cont_test.yml\">live workflow status in GitHub Actions</a> for later runs.</p>"'
     printf '%s\n' '<p>Resolution in Å (lower is better). The table identifies final-map FSC and older log estimates.</p>'
     printf '%s\n' '<p>Current comparison starts all arms from the same native solve3D project. Default uses refine3D_auto as shipped. Yes adds a Cartesian pass after each discrete iteration. Only uses refine3D_local refine=cont. Earlier runs passed an explicit starting volume and may use different SIMPLE defaults.</p>'
     cat "$site/pose_cont_fsc_history.svg"

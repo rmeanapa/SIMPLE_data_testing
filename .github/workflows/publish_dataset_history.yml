@@ -31,13 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh api --paginate --slurp "repos/$GH_REPO/actions/artifacts?per_page=100" > artifacts.json
-          artifact=$(jq -r '[.[].artifacts[] | select(.expired == false) |
-            select(.name | startswith("simple-data-sets-report-"))] |
-            max_by([.created_at, .id]) | .id // empty' artifacts.json)
-          [[ -n "$artifact" ]] || { echo 'No retained dataset report artifact'; exit 1; }
-          gh api "repos/$GH_REPO/actions/artifacts/$artifact/zip" > report.zip
-          bash .github/scripts/package_report_site.sh report.zip site
+          bash .github/scripts/restore_report_sites.sh site --main-only
           bash make_report.sh --recover-fsc-history site
 
       # Keep the corrected main report available to other independent publishers.

@@ -3135,7 +3135,7 @@ HTML_INDEX_FOOT
 # and resolution summary; only accept a summary value with a measured bracket.
 pose_cont_final_fsc() {
   local arm="$1"
-  if [[ -f "$arm/rec_final_state01_fsc.tsv" ]]; then
+  if [[ -s "$arm/rec_final_state01_fsc.tsv" ]]; then
     awk '
       /^# automsk_FSC0[.]500=crossed[[:space:]]/ && $NF + 0 > 0 { fsc05 = $NF }
       /^# automsk_FSC0[.]143=crossed[[:space:]]/ && $NF + 0 > 0 { fsc0143 = $NF }
