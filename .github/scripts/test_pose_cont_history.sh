@@ -170,11 +170,16 @@ simple_exec() {
             mkdir 9_solve3D
             printf 'project\n' > 9_solve3D/betagal.simple
             printf 'SIMPLE_SOLVE3D NORMAL STOP\n' ;;
-        prg=refine3D_auto|prg=refine3D_local)
+        prg=refine3D_local) return 1 ;;
+        prg=refine3D_auto)
+            [[ " $* " != *' pose_cont=yes '* ]] || return 1
             case $PWD in
                 *_default) printf '# automsk_FSC0.143=crossed 3.25\n' > rec_final_state01_fsc.tsv ;;
-                *_yes) printf 'RESOLUTION AT FSC=0.143 DETERMINED TO: 3.25\n' > RESOLUTION_FINAL_STATE01 ;;
+                *_yes)
+                    [[ " $* " == *' prob_neigh_mode=geom '* ]] || return 1
+                    printf 'RESOLUTION AT FSC=0.143 DETERMINED TO: 3.25\n' > RESOLUTION_FINAL_STATE01 ;;
                 *_only)
+                    [[ " $* " == *' refine=cont '* ]] || return 1
                     if [[ ${MOCK_EMPTY_FSC:-no} == yes ]]; then
                         : > rec_final_state01_fsc.tsv
                     else

@@ -103,6 +103,6 @@ run_refine3D_arm() (
 common_args=(pgrp=d2 mskdiam=180 nparts=10 nthr=8 projfile=betagal.simple mkdir=no)
 failed=0
 run_refine3D_arm "$arm_default" refine3D_auto "${common_args[@]}" || failed=1
-run_refine3D_arm "$arm_yes" refine3D_auto pose_cont=yes "${common_args[@]}" || failed=1
-run_refine3D_arm "$arm_only" refine3D_local refine=cont "${common_args[@]}" || failed=1
+run_refine3D_arm "$arm_yes" refine3D_auto prob_neigh_mode=geom "${common_args[@]}" || failed=1
+run_refine3D_arm "$arm_only" refine3D_auto refine=cont "${common_args[@]}" || failed=1
 exit "$failed"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prepare the streptav4 input used by streptav4.sh, perturb its stored poses,
-# reconstruct the control and perturbed projects, then continue them with refine3D_local
+# reconstruct the control and perturbed projects, then continue them with refine3D_auto refine=cont
 # sequentially (32 CPUs total).
 # Angular bounds are per Euler coordinate; x/y offsets are symmetric pixels per axis.
 # No ground-truth volume is supplied to refinement.
@@ -36,7 +36,7 @@ A second 10/3 refinement uses the same reconstructed checkpoint with a pose prio
 
 --prepare-only creates the relocated and perturbed projects without refining.
 Each arm reconstructs recvol_state01.mrc with PCG using CC without regularization,
-then runs Cartesian refine3D_local from its saved poses and reference pair.
+then runs refine3D_auto refine=cont from its saved poses and reference pair.
 Each case has its own LOG, reconstruct.log, project, maps and FSC files.
 runs.tsv records the arm paths, bounds, seed, and completion status.
 For the complete report, pass RUN_DIR to make_report.sh.
@@ -277,9 +277,9 @@ for i in "${!case_ids[@]}"; do
 
         start=$(cd initial && pwd -P) || exit 1
         cp -- "$start/streptav4.simple" "$project" || exit 1
-        printf '>>> PROGRAM: refine3D_local\n'
+        printf '>>> PROGRAM: refine3D_auto\n'
         # reconstruct3D with mkdir=no does not register the map in the project.
-        run_science_step "$timing" refine prg=refine3D_local refine=cont "${prior_args[@]}" \
+        run_science_step "$timing" refine prg=refine3D_auto refine=cont "${prior_args[@]}" \
             pgrp=d2 mskdiam=80 "nthr=$nthr" "nparts=$nparts" \
             "projfile=$project" "vol1=$start/recvol_state01.mrc" "${refinement_budget[@]}" \
             keepvol=yes mkdir=no
