@@ -10,7 +10,7 @@ usage() {
 output=$(realpath -m -- "$1")
 shift
 checkout=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-build=${SIMPLE_PATH:-$HOME/SIMPLE/build}
+build=${SIMPLE_PATH:-$HOME/SIMPLE-Cryo/build}
 datasets=(betagal apof proteasome)
 mode=both
 seed=20261029

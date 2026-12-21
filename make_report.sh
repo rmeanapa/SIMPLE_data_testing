@@ -40,7 +40,7 @@ if [[ ${1:-} == --pose-cont-metrics ]]; then
 fi
 
 PAGES_OUTPUT_DIR="${REPORT_SITE_DIR:-build}"
-SIMPLE_SOURCE_DIR="${SIMPLE_SOURCE_DIR:-/home/meanapanedar2/SIMPLE}"
+SIMPLE_SOURCE_DIR="${SIMPLE_SOURCE_DIR:-$HOME/SIMPLE-Cryo}"
 
 if [[ $# -lt 1 ]]; then
   echo "Usage: $0 <system_dir> [system_dir ...]" >&2
