@@ -28,7 +28,7 @@ jobs:
         working-directory: /home/meanapanedar2/SIMPLE
         run: |
           git pull --ff-only
-          ./compile_clean.sh
+          pixi run build 
 
       - name: Run tests
         run: |
