@@ -1,0 +1,127 @@
+name: Consensus-pose CPU and GPU nightly CI
+
+on:
+  schedule:
+    - cron: '30 0 * * *'
+      timezone: America/New_York
+  workflow_dispatch:
+    inputs:
+      sets:
+        description: 'Datasets of auto_valid/sets.tsv, separated by spaces (empty: all seven)'
+        default: ''
+      platforms:
+        description: 'Platforms of auto_valid/platforms.tsv: cpu l40s a100 h200 (empty: all)'
+        default: ''
+      seeds:
+        description: 'Random seeds, separated by spaces'
+        default: '1'
+      ref:
+        description: 'Branch of SIMPLE'
+        default: 'master'
+
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: simple-auto-valid-campaign
+  cancel-in-progress: false
+
+jobs:
+  auto_valid:
+    runs-on: [self-hosted, CSB_HPC_auto_valid]
+    timeout-minutes: 1440
+    env:
+      RUN_NAME: run_${{ github.run_id }}_${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set the campaign directory
+        run: |
+          root=/scratch/cluster_scratch/$(id -un)/auto_valid_nightly
+          mkdir -p "$root"
+          echo "ROOT=$root" >> "$GITHUB_ENV"
+          echo "CAMPAIGN=$root/$RUN_NAME" >> "$GITHUB_ENV"
+      - name: Test the report on made-up runs
+        run: bash auto_valid/test_report.sh
+      - name: Fetch SIMPLE
+        env:
+          REF: ${{ inputs.ref || 'master' }}
+        run: |
+          # A bare clone of this workflow's own: other workflows move the checkout in the home directory
+          clone=$ROOT/SIMPLE.git
+          [[ -d $clone ]] || git clone --quiet --bare https://github.com/hael/SIMPLE-Cryo.git "$clone"
+          git -C "$clone" fetch --quiet origin "+refs/heads/$REF:refs/heads/nightly"
+          git -C "$clone" symbolic-ref HEAD refs/heads/nightly
+          git -C "$clone" log -1 --format='SIMPLE %H %cd %s'
+      - name: Build and run on the CPU and GPU nodes
+        env:
+          SETS: ${{ inputs.sets }}
+          PLATFORMS: ${{ inputs.platforms }}
+          SEEDS: ${{ inputs.seeds || '1' }}
+        run: |
+          bash auto_valid/submit.sh "$CAMPAIGN" --source "$ROOT/SIMPLE.git" --sets "$SETS" \
+            --platforms "$PLATFORMS" --seeds "$SEEDS" --time 6:00:00 --deadline 20 --wait
+      - name: Cancel the Slurm jobs of a cancelled run
+        if: cancelled()
+        run: |
+          [[ ! -f $CAMPAIGN/jobs.txt ]] || awk '{print $3}' "$CAMPAIGN/jobs.txt" | xargs -r scancel
+      - name: Show failures and the summary
+        if: always()
+        run: |
+          [[ -d $CAMPAIGN ]] || exit 0
+          cat "$CAMPAIGN"/logs/report-*.log 2>/dev/null || true
+          if [[ -f $CAMPAIGN/report/summary.tsv ]]; then
+            { echo '```'; cut -f2-5,7-9,12 "$CAMPAIGN/report/summary.tsv"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Collect the webpage
+        if: always()
+        run: |
+          # This repository is public, and so are its artifacts: the logs name the cluster's machines and stay there
+          echo "Logs: $CAMPAIGN"
+          bash .github/scripts/package_report_site.sh "$CAMPAIGN/report" "$RUN_NAME/webpage"
+      - name: Upload the webpage
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: auto_valid-report-site
+          path: ${{ env.RUN_NAME }}/webpage/
+          if-no-files-found: error
+          retention-days: 31
+      - name: Delete the builds and old campaigns
+        if: always()
+        run: |
+          # Only what this workflow made: run_<id>_<attempt> below its own directory
+          rm -rf -- "$RUN_NAME" "${CAMPAIGN:?}/builds" "${CAMPAIGN:?}/source.tar.gz"
+          find "${ROOT:?}" -mindepth 1 -maxdepth 1 -type d -name 'run_[0-9]*_[0-9]*' -mtime +14 -exec rm -rf -- {} +
+
+  publish_report:
+    name: Publish the consensus-pose webpage
+    needs: auto_valid
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-latest
+    concurrency:
+      group: simple-report-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Restore the latest main report and all peer reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bash .github/scripts/restore_report_sites.sh site auto_valid
+          rm -rf site/auto_valid
+      - uses: actions/download-artifact@v4
+        with:
+          name: auto_valid-report-site
+          path: site/auto_valid
+      - name: Package and check the complete Pages site
+        run: bash .github/scripts/package_report_site.sh site pages
+      - name: Deploy the consensus-pose webpage
+        id: deployment
+        uses: ./.github/actions/deploy-report-site

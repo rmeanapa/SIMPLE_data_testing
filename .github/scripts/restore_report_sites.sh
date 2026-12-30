@@ -6,7 +6,7 @@ site=$1
 skip=${2:-}
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 . "$script_dir/github_actions_api.sh"
-peers=(streptavidin betagal_pose_cont streptavidin_pose_errors topk_comparison snr005_nightly)
+peers=(streptavidin betagal_pose_cont streptavidin_pose_errors topk_comparison snr005_nightly auto_valid)
 slugs=(main "${peers[@]}")
 if [[ $skip == --main-only ]]; then slugs=(main); fi
 mkdir -p "$site"

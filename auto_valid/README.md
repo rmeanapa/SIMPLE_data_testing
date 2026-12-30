@@ -1,0 +1,43 @@
+# Consensus benchmark on Slurm
+
+Runs `solve3D` on the seven `auto_valid` packages, on CPU nodes and on each GPU type of csb, and
+scores every run against the package's consensus poses: the share of poses within 10°, the angular error of every
+particle, the FSC and the speed-up. A run that cannot be registered to the consensus fails.
+
+```bash
+# on a csb login node, in a checkout of this repository; the campaign directory must be new
+auto_valid/submit.sh /scratch/cluster_scratch/$USER/av_2026-12-30 --source ~/SIMPLE
+```
+
+`submit.sh` without arguments lists the options. To try a change quickly:
+`--sets "streptav_valid bgal_valid" --seeds 1`. To run more seeds of the same code: `--builds OLD_CAMPAIGN`.
+`--programs "solve3D solve2D"` adds `solve2D`, which has no 3D poses and is only timed.
+
+The last job writes `report/index.html`, `report/summary.tsv` (one row per dataset and platform) and
+`report/results.tsv` (one row per run), and fails if any run failed. `python3 -I scripts/report.py CAMPAIGN` makes
+the report again at any time; runs without a result are listed as failed.
+
+## Nightly
+
+`.github/workflows/auto_valid_nightly.yml` runs the seven sets with seed 1 on every platform, on the head of SIMPLE's
+`master`, from the self-hosted runner `CSB_HPC_auto_valid` on a csb login node. *Run workflow* on GitHub takes other
+sets, seeds, platforms or a branch. Campaigns are in `/scratch/cluster_scratch/$USER/auto_valid_nightly`; their
+builds are deleted after the run and the campaigns after 14 days. Only the report is uploaded, without
+machine names, because this repository is public; the logs and `hosts.tsv` stay in the campaign. A failed build, run or registration fails the night,
+as does a run Slurm could not finish within 20 hours. Accuracy fails it only once `sets.tsv` holds limits.
+
+## What is compared
+
+- **One platform is one row of `platforms.tsv`.** Every platform builds the same SIMPLE commit on its own node type
+  and gets 16 cores. Speed-up is the CPU node's wall time over the GPU node's, seed by seed. The node types have
+  different CPUs, so it compares node types, not the card alone.
+- **P100 and V100 nodes are left out.** SIMPLE's GPU library needs compute capability 7.5; they have 6.0 and 7.0.
+- **One card per run.** SIMPLE uses one GPU on a node.
+- **The reference is a consensus of SIMPLE's own runs** on the same images. Agreement shows that a run found the usual
+  solution, not that the solution is true.
+- **Accuracy is reported, not judged,** until `min_agreement` and `max_fsc143` in `sets.tsv` hold limits.
+- Particles are copied to the node's disk before the clock starts. Nodes are shared, so other jobs can affect the
+  times: `load_before` is in `results.tsv`.
+- mlx-fortran follows its main branch; `builds/<platform>/mlxf_commit.txt` records what a build took.
+
+`test_report.sh` tests the report on made-up runs, with planted failures.

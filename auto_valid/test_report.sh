@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Test of report.py on made-up runs: known values come out, and every kind of failure makes it fail.
+# Usage: test_report.sh [DIRECTORY_TO_KEEP]
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
+python3 -I - "$here" "$work" <<'PY'
+import subprocess, sys, shutil
+from pathlib import Path
+here, work = Path(sys.argv[1]), Path(sys.argv[2])
+c = work / "campaign"; c.mkdir()
+names = ["cpu", "l40s", "a100", "h200"]; times = dict(cpu=1000., l40s=500., a100=400., h200=250.)
+sets = ["streptav_valid", "bgal_valid"]
+for t, keep in (("sets.tsv", sets), ("platforms.tsv", names)):
+    (c / t).write_text("".join(l for l in (here / t).open() if l.startswith("#") or l.split("\t")[0] in keep))
+(c / "campaign.txt").write_text("commit=0123456789\ndata=%s\nseeds=1 2\nsubmitted=made up\noptions=\n" % (work / "data"))
+def fsc(path, res):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = ["%.5f\t%.5f\t0\t0\t0\t%.5f" % (k / 137.2, 137.2 / k, 1 / (1 + 6 * (k * res / 137.2) ** 8)) for k in range(1, 65)]
+    path.write_text("# FSC0.143=crossed %.6E\nfrequency_A^-1\tresolution_A\tunmasked\tmasked\trandomized\tcorrected\n%s\n" % (res, "\n".join(rows)))
+plan, i = [], 0
+for p in names:
+    for seed in (1, 2):
+        for s in sets:
+            fsc(work / "data" / s / "ground_truth/rec_final_state01_fsc.tsv", 2.69)
+            for g in ("solve3D", "solve2D"):
+                i += 1; plan.append("\t".join(map(str, (i, g, p, s, seed))))
+                d = c / "runs" / g / p / ("%s_s%d" % (s, seed)); (d / "BENCH").mkdir(parents=True)
+                wall = times[p] + 10 * seed
+                (d / "result.txt").write_text("host=secret-node\ncpu=X\ncores=16\nwall_s=%s\nrc=0\nstatus=ok\n" % wall)
+                (d / "memory.txt").write_text("%d\n" % (8 * 2**30)); (d / "nvidia.csv").write_text("4096, 90, 200\n2048, 10, 100\n40")
+                if g == "solve3D":
+                    fsc(d / "rec_final_state01_fsc.tsv", 2.74)
+                    (d / "BENCH/SOLVE3D_BENCH.txt").write_text("solve3D setup/preparation           : 10.00\n" +
+                        "".join("solve3D particle stage %d : %.2f\n" % (k, wall / 10) for k in range(1, 9)))
+                    (d / "consensus_agreement.csv").write_text("state,candidate_state,hand,reference_n,unmeasured_n,relabelled_n,rejected_n,within_10_deg_n,"
+                        "within_10_deg_fraction,n,mean_deg,median_deg,rms_deg,p95_deg,max_deg,n_gt_10_deg\n1,1,0,100,0,0,0,90,.9,100,2.5,.67,4,12,40,10\n"
+                        "0,,,100,0,0,0,90,.9,100,2.5,.67,4,12,40,10\n")
+                    (d / "consensus_agreement_particles.csv").write_text("particle,half,state,candidate_state,outcome,angle_deg\n" +
+                        "".join("%d,0,1,1,scored,%s\n" % (n, n / 9. if n < 90 else 30) for n in range(100)))
+                else:
+                    (d / "BENCH/SOLVE2D_BENCH.txt").write_text("".join("*** BENCHMARK RECORD ***\nsolve2D phase                   : stage\n"
+                        "solve2D stage                   : %d\nsolve2D total time               : %.2f\n" % (k, wall * k / 8) for k in range(1, 7)))
+                    (d / "classdoc_ranked.txt").write_text("class=1 rank=1 pop=60 res=8.5\nclass=2 rank=2 pop=40 res=12.0\n")
+(c / "runs.tsv").write_text("\n".join(plan) + "\n")
+def report():
+    r = subprocess.run([sys.executable, "-I", str(here / "report.py"), str(c)], stdout=subprocess.PIPE, universal_newlines=True)
+    return r.returncode, r.stdout
+def expect(what, code, text=""):
+    rc, out = report(); assert rc == code and text in out, (what, rc, out); print("ok:", what)
+expect("a complete campaign passes", 0)
+rows = [l.split("\t") for l in (c / "report/summary.tsv").read_text().splitlines()]
+got = {(r[0], r[1], r[2]): dict(zip(rows[0], r)) for r in rows[1:]}
+row = got["solve3D", "streptav_valid", "l40s"]
+assert abs(float(row["speedup"]) - 2030 / 1030.) < 1e-4 and row["agreement"] == "0.9" and row["median_deg"] == "0.67" \
+    and row["fsc143_A"] == "2.74" and row["host_GiB"] == "8" and row["gpu_GiB"] == "4", row
+assert got["solve2D", "bgal_valid", "h200"]["class_res_A"] == "8.5" and not got["solve3D", "bgal_valid", "cpu"]["speedup"]
+print("ok: the values are the ones put in")
+assert not [f for f in (c / "report").iterdir() if "secret-node" in f.read_text()] and "secret-node" in (c / "hosts.tsv").read_text()
+print("ok: no machine name in the report")
+run = c / "runs/solve3D/l40s/bgal_valid_s1"
+def planted(what, name, old, new, text):
+    f = run / name; was = f.read_text(); assert old in was
+    f.write_text(was.replace(old, new)); expect(what, 1, text); f.write_text(was)
+planted("a failed run fails", "result.txt", "status=ok", "status=solve3D exited with 1", "exited with 1")
+planted("a missing FSC crossing fails", "rec_final_state01_fsc.tsv", "crossed 2.740000E+00", "absent NA", "no value for fsc143_A")
+planted("an idle card fails", "nvidia.csv", "4096, 90, 200\n2048, 10", "4096, 0, 200\n2048, 0", "never busy")
+shutil.move(str(run), str(work / "aside")); expect("a run without a result fails", 1, "no result"); shutil.move(str(work / "aside"), str(run))
+t = (c / "sets.tsv").read_text()
+(c / "sets.tsv").write_text(t.replace("1.275\t-\t-", "1.275\t0.95\t-")); expect("a missed agreement limit fails", 1, "below 0.950")
+(c / "sets.tsv").write_text(t.replace("1.275\t-\t-", "1.275\t-\t2.7")); expect("a missed resolution limit fails", 1, "limit 2.70")
+(c / "sets.tsv").write_text(t); expect("the restored campaign passes", 0)
+PY
+[[ $# == 0 ]] || cp -R "$work/campaign" "$1"

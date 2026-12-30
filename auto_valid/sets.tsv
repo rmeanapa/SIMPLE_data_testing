@@ -1,0 +1,9 @@
+# name	project	old_root	pgrp	mskdiam	ncls	particles	box	smpd	min_agreement	max_fsc143
+# ncls: the class count of the package's frcs.bin. min_agreement, max_fsc143: limits a run must meet; "-": not judged.
+streptav_valid	streptav_valid.simple	/simple_dataset_package/streptav_valid	d2	80	30	5990	128	1.072	-	-
+bgal_valid	bgal_valid.simple	/simple_dataset_package/bgal_valid	d2	180	90	4747	256	1.275	-	-
+PfCRT_valid	PfCRT_valid.simple	/simple_dataset_package/PfCRT_valid	c1	160	80	16787	300	1.035	-	-
+embb_valid	embb_valid.simple	/simple_dataset_package/embb_valid	c1	150	200	47116	256	1.000	-	-
+exp_gate_valid	exp_gate_valid.simple	/simple_dataset_package/exp_gate_valid	c1	155	200	97943	288	0.822	-	-
+msp1_valid	msp1.simple	/simple_dataset_package/msp1	c1	160	150	126584	288	1.073	-	-
+ApoF_valid	ApoF_valid.simple	/simple_dataset_package/ApoF_valid	o	160	49	200004	308	0.693	-	-

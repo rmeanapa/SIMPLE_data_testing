@@ -2887,7 +2887,7 @@ write_pages_site() {
 <body>
   <main>
     <h1>SIMPLE data testing reports</h1>
-    <p><a href="topk_comparison/">Nightly top-k reconstruction comparison</a> · <a href="snr005_nightly/">SNR 0.05 state recovery</a></p>
+    <p><a href="topk_comparison/">Nightly top-k reconstruction comparison</a> · <a href="snr005_nightly/">SNR 0.05 state recovery</a> · <a href="auto_valid/">auto_valid consensus-pose benchmark, CPU and GPU</a></p>
     <p class="timestamp">Generated ${generated_at} · SIMPLE commit <code>${simple_commit}</code></p>
     <!-- DATASET_FSC_SUMMARY -->
     <ul>
