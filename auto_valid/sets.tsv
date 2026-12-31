@@ -1,12 +1,12 @@
 # name	project	old_root	pgrp	mskdiam	ncls	particles	box	smpd	min_agreement	max_fsc143	max_median_deg	options
 # ncls: the class count of the package's frcs.bin. min_agreement, max_fsc143, max_median_deg: limits a run must meet; "-": not judged.
-# min_agreement: 5 to 7 points below the lowest good run of three seeds on four platforms (SIMPLE 5e0e8d6dd, 2026-12-30).
+# min_agreement: 5 to 7 points below the lowest good run of three seeds on four platforms (SIMPLE 5e0e8d6dd with the default options, 2026-12-30).
 # max_median_deg: between the worst normal run and the best run without the nonuniform filter (same SIMPLE, 2026-12-31); "-" where they overlap
-# options: solve3D keys of the dataset; "-": the defaults. embb: as SIMPLE's developers run it (needs SIMPLE e23ae71ed or later)
-streptav_valid	streptav_valid.simple	/simple_dataset_package/streptav_valid	d2	80	30	5990	128	1.072	0.80	-	0.95	-
-bgal_valid	bgal_valid.simple	/simple_dataset_package/bgal_valid	d2	180	90	4747	256	1.275	0.95	-	0.15	-
-PfCRT_valid	PfCRT_valid.simple	/simple_dataset_package/PfCRT_valid	c1	160	80	16787	300	1.035	0.75	-	6	-
+# options: solve3D keys of the dataset; "-": the defaults. As SIMPLE's developers run embb and validated the others; nsample_auto needs SIMPLE e23ae71ed or later
+streptav_valid	streptav_valid.simple	/simple_dataset_package/streptav_valid	d2	80	30	5990	128	1.072	0.80	-	0.95	automsk=nu envfsc=yes
+bgal_valid	bgal_valid.simple	/simple_dataset_package/bgal_valid	d2	180	90	4747	256	1.275	0.95	-	0.25	automsk=nu envfsc=yes
+PfCRT_valid	PfCRT_valid.simple	/simple_dataset_package/PfCRT_valid	c1	160	80	16787	300	1.035	0.75	-	6	automsk=nu envfsc=yes
 embb_valid	embb_valid.simple	/simple_dataset_package/embb_valid	c1	150	200	47116	256	1.000	0.85	-	2	automsk=nu envfsc=yes nsample_auto=yes
-exp_gate_valid	exp_gate_valid.simple	/simple_dataset_package/exp_gate_valid	c1	155	200	97943	288	0.822	0.85	-	-	-
-msp1_valid	msp1.simple	/simple_dataset_package/msp1	c1	160	150	126584	288	1.073	0.90	-	0.5	-
-ApoF_valid	ApoF_valid.simple	/simple_dataset_package/ApoF_valid	o	160	49	200004	308	0.693	0.90	-	-	-
+exp_gate_valid	exp_gate_valid.simple	/simple_dataset_package/exp_gate_valid	c1	155	200	97943	288	0.822	0.85	-	-	automsk=nu envfsc=yes
+msp1_valid	msp1.simple	/simple_dataset_package/msp1	c1	160	150	126584	288	1.073	0.90	-	0.5	automsk=nu envfsc=yes
+ApoF_valid	ApoF_valid.simple	/simple_dataset_package/ApoF_valid	o	160	49	200004	308	0.693	0.90	-	-	automsk=nu envfsc=yes

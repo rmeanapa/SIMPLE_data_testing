@@ -24,7 +24,11 @@ The column `options` of `sets.tsv` has each dataset's own `solve3D` keys; the pa
 - `embb`: `automsk=nu envfsc=yes nsample_auto=yes`, the options SIMPLE's developers run it with. With the defaults one CPU seed of
   eight ended in a wrong solution (12 % of the poses within 10°); with these options that seed finds the usual one.
   `nsample_auto` needs SIMPLE `e23ae71ed` or later; an older one stops at once.
-- the other six: `-`, the defaults, with which their limits were set.
+- the other six: `automsk=nu envfsc=yes`, which the developers' validation ran beside the defaults
+  (`AI_notes/notes/data/solve3D_validation_dell_supplement.md` in SIMPLE). `PfCRT` gains most: 87 to 89 % of the poses within
+  10° on every seed, about 84 % with the defaults. The median angle of `bgal` rises from below 0.15° to 0.16°; its limit is 0.25°.
+
+So the nightly does not test the default options.
 
 `submit.sh --options "k=v ..."` replaces the same keys for every dataset. For the defaults:
 `--options "automsk=no envfsc=no nsample_auto=no"`.
