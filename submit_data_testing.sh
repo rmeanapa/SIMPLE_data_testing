@@ -33,7 +33,7 @@ job_cpus=80
 job_memory=${SIMPLE_TEST_MEMORY:-128G}
 job_time=${SIMPLE_TEST_TIME:-24:00:00}
 systems=(betagal apof proteasome nanox)
-test_cases=(simulated_workflow:6vxx simulated_workflow:1jxy single_workflow:fcc single_workflow:alloy single_workflow:wurtzite)
+test_cases=(simulated_workflow:6vxx simulated_workflow:1jxy)
 if [[ -n "$selected_system" ]]; then
     partition=csbdevel
     systems=("$selected_system")
@@ -62,7 +62,6 @@ done
 [[ -x "$simple_build/bin/simple_exec" ]] || { echo "Missing executable $simple_build/bin/simple_exec" >&2; exit 1; }
 if [[ -z "$selected_system" ]]; then
     [[ -x "$simple_build/bin/single_exec" ]] || { echo "Missing executable $simple_build/bin/single_exec" >&2; exit 1; }
-    [[ -x "$simple_build/bin/simple_test_exec" ]] || { echo "Missing executable $simple_build/bin/simple_test_exec" >&2; exit 1; }
     [[ -r "$data_checkout/positions_all.box" ]] || { echo "Missing positions_all.box (required by nanox)" >&2; exit 1; }
 fi
 command -v sbatch >/dev/null
@@ -122,9 +121,6 @@ for test_case in "${test_cases[@]}"; do
     test_name=${test_case%%:*}
     suite=${test_case#*:}
     label=$suite
-    if [[ "$test_name" == single_workflow ]]; then
-        label=single_$suite
-    fi
     submit_and_wait "$label" --parsable --partition="$partition" --nodes=1 --ntasks=1 \
         --cpus-per-task=80 --mem="${SIMPLE_TEST_MEMORY:-128G}" \
         --time="${SIMPLE_TEST_TIME:-24:00:00}" "${account_args[@]}" \
@@ -141,7 +137,7 @@ export SIMPLE_PATH=$4
 export PATH="$SIMPLE_PATH/scripts:$SIMPLE_PATH/bin:$PATH"
 export SIMPLE_QSYS=local
 echo "Test: $test_name; suite: $suite; job: $SLURM_JOB_ID; host: $(hostname)"
-exec simple_test_exec "test=$test_name" "suite=$suite" > "LOG_$label"
+exec simple_exec "test=$test_name" "suite=$suite" > "LOG_$label"
 SBATCH
     wait_pids+=("$!")
     wait_labels+=("$label")

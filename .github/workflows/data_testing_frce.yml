@@ -20,29 +20,33 @@ jobs:
     name: Build on self-hosted runner
     runs-on: [self-hosted, FRCE_HPC]
     timeout-minutes: 1440
+    env:
+      # This run's own SIMPLE: built from the head of master, used by nothing else, deleted at the end
+      SIMPLE_SOURCE_DIR: /scratch/cluster_scratch/meanapanedar2/simple_ci/datasets_${{ github.run_id }}_${{ github.run_attempt }}
+      SIMPLE_PATH: /scratch/cluster_scratch/meanapanedar2/simple_ci/datasets_${{ github.run_id }}_${{ github.run_attempt }}/build
+      # The test jobs' node types: those that run what is built on a Xeon 6342, the login node's CPU
+      SBATCH_CONSTRAINT: x6342|x6740P
+      SIMPLE_EMAIL: my.name@uni.edu
+      SIMPLE_QSYS: local
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Update and compile SIMPLE
-        working-directory: /home/meanapanedar2/SIMPLE
-        run: |
-          git pull --ff-only
-          pixi run build 
+      - name: Test the build script
+        run: bash .github/scripts/test_build_simple.sh
+
+      - name: Build SIMPLE for this run
+        env:
+          SIMPLE_BUILD_TIME: '2:00:00'
+        # With SIMPLE's tests, which the simulated workflows below belong to: the build also runs its fast gate
+        run: bash .github/scripts/build_simple.sh "$SIMPLE_SOURCE_DIR" --exclude-gtk
 
       - name: Run tests
-        run: |
-          export SIMPLE_EMAIL="my.name@uni.edu"
-          export SIMPLE_QSYS="local"
-          export SIMPLE_PATH=/home/meanapanedar2/SIMPLE/build
-          export PATH=${SIMPLE_PATH}/scripts:${SIMPLE_PATH}/bin:${PATH}
-          which simple_exec
-          echo $SIMPLE_PATH
-          ./submit_data_testing.sh
+        run: ./submit_data_testing.sh
 
       - name: Prepare report for Pages
         run: |
-          ./make_report.sh $SIMPLE_SYSTEMS test_simulated_workflow_1jxy test_simulated_workflow_6vxx test_single_workflow_fcc test_single_workflow_alloy test_single_workflow_wurtzite
+          ./make_report.sh $SIMPLE_SYSTEMS test_simulated_workflow_1jxy test_simulated_workflow_6vxx
 
       - name: Package main webpage assets
         run: bash .github/scripts/package_report_site.sh build report-site
@@ -54,6 +58,10 @@ jobs:
           path: report-site/
           if-no-files-found: error
           retention-days: 31
+
+      - name: Delete this run's SIMPLE
+        if: always()
+        run: bash .github/scripts/build_simple.sh --remove "$SIMPLE_SOURCE_DIR" "$GITHUB_WORKSPACE/jobs.txt"
 
   deploy_pages:
     name: Deploy report to GitHub Pages

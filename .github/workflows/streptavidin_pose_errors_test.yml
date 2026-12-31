@@ -18,12 +18,18 @@ jobs:
     runs-on: [self-hosted, FRCE_HPC_strep_pose]
     timeout-minutes: 1440
     env:
-      SIMPLE_PATH: /home/meanapanedar2/SIMPLE/build
+      # This run's own SIMPLE: built from the head of master, used by nothing else, deleted at the end
+      SIMPLE_SOURCE_DIR: /scratch/cluster_scratch/meanapanedar2/simple_ci/streptavidin_pose_errors_${{ github.run_id }}_${{ github.run_attempt }}
+      SIMPLE_PATH: /scratch/cluster_scratch/meanapanedar2/simple_ci/streptavidin_pose_errors_${{ github.run_id }}_${{ github.run_attempt }}/build
+      # The test jobs' node types: those that run what is built on a Xeon 6342, the login node's CPU
+      SBATCH_CONSTRAINT: x6342|x6740P
       SIMPLE_SEED: '20261022'
       STREPTAVIDIN_POSE_MAXITS: '12'
       RUN_DIR: ${{ github.workspace }}/ci_runs/${{ github.run_id }}_${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
+      - name: Build SIMPLE for this run
+        run: bash .github/scripts/build_simple.sh "$SIMPLE_SOURCE_DIR" --exclude-tests --exclude-gtk
       - name: Run the control, five perturbations and matched pose-prior refinement
         run: |
           command -v gawk >/dev/null || { echo "Pose diagnostics require GNU awk (gawk)" >&2; exit 1; }
@@ -75,6 +81,9 @@ jobs:
           path: ci_runs/${{ github.run_id }}_${{ github.run_attempt }}/streptavidin_pose_errors/webpage/
           if-no-files-found: error
           retention-days: 31
+      - name: Delete this run's SIMPLE
+        if: always()
+        run: bash .github/scripts/build_simple.sh --remove "$SIMPLE_SOURCE_DIR" "$RUN_DIR/jobs.txt"
 
   publish_report:
     name: Publish streptavidin_pose_errors webpage
