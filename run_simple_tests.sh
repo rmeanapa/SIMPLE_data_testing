@@ -365,9 +365,6 @@ set_test_specific_args() {
         atoms_stats|detect_atoms|simulate_nanoparticle)
             test_specific_args=(smpd=0.5 element=Au)
             ;;
-        single_workflow)
-            test_specific_args=(smpd=0.358)
-            ;;
         detect_calpha_molecules)
             test_specific_args=(nthr=1)
             ;;

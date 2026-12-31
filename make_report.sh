@@ -52,19 +52,11 @@ ROOT=""
 MOVIE_IMAGE_SAMPLE_LIMIT=10
 MOVIE_IMAGE_SAMPLE_THRESHOLD=100
 FINAL_RESOLUTION_THRESHOLD_ANGSTROM="${REPORT_FINAL_RESOLUTION_MAX_ANGSTROM:-6.0}"
-SINGLE_WORKFLOW_RESOLUTION_THRESHOLD_ANGSTROM="${REPORT_SINGLE_WORKFLOW_RESOLUTION_MAX_ANGSTROM:-5.0}"
 
 if ! awk -v value="$FINAL_RESOLUTION_THRESHOLD_ANGSTROM" 'BEGIN {
   exit !(value ~ /^[0-9]+([.][0-9]+)?$/ && value > 0)
 }'; then
   echo "REPORT_FINAL_RESOLUTION_MAX_ANGSTROM must be a positive number" >&2
-  exit 1
-fi
-
-if ! awk -v value="$SINGLE_WORKFLOW_RESOLUTION_THRESHOLD_ANGSTROM" 'BEGIN {
-  exit !(value ~ /^[0-9]+([.][0-9]+)?$/ && value > 0)
-}'; then
-  echo "REPORT_SINGLE_WORKFLOW_RESOLUTION_MAX_ANGSTROM must be a positive number" >&2
   exit 1
 fi
 
@@ -115,15 +107,6 @@ display_name_for_root() {
   case "$(basename "$1")" in
     snr005)
       printf '%s\n' 'Three-state SNR 0.05 benchmark'
-      ;;
-    test_single_workflow_fcc)
-      printf '%s\n' 'SINGLE workflow — FCC Pt'
-      ;;
-    test_single_workflow_alloy)
-      printf '%s\n' 'SINGLE workflow — random-site FCC Pt/Ni'
-      ;;
-    test_single_workflow_wurtzite)
-      printf '%s\n' 'SINGLE workflow — wurtzite CdSe'
       ;;
     *)
       basename "$1"
@@ -632,7 +615,7 @@ write_streptavidin_comparisons() {
 
 has_ground_truth_for_root() {
   case "$(basename "$1")" in
-    test_simulated_workflow_*|test_single_workflow|test_single_workflow_*)
+    test_simulated_workflow_*)
       return 0
       ;;
     *)
@@ -685,12 +668,6 @@ log_file_for_root() {
   case "$root_name" in
     test_simulated_workflow_*)
       workflow_log="$(dirname "$ROOT")/LOG_${root_name#test_simulated_workflow_}"
-      ;;
-    test_single_workflow)
-      workflow_log="$(dirname "$ROOT")/LOG_single"
-      ;;
-    test_single_workflow_*)
-      workflow_log="$(dirname "$ROOT")/LOG_single_${root_name#test_single_workflow_}"
       ;;
   esac
 
@@ -930,7 +907,6 @@ symmetry_for_root() {
     case "$system_name" in
       test_simulated_workflow_6vxx) symmetry="c3" ;;
       test_simulated_workflow_1jxy) symmetry="d2" ;;
-      test_single_workflow|test_single_workflow_*) symmetry="c1" ;;
     esac
   fi
 
@@ -968,35 +944,10 @@ original_sampling_for_root() {
       test_simulated_workflow_6vxx|test_simulated_workflow_1jxy)
         smpd="1.3"
         ;;
-      test_single_workflow|test_single_workflow_*)
-        smpd="0.358"
-        ;;
     esac
   fi
 
   [[ -z "$smpd" ]] || printf '%s\n' "$smpd"
-}
-
-input_sampling_label_for_root() {
-  case "$(basename "$1")" in
-    test_single_workflow|test_single_workflow_*)
-      printf '%s\n' 'Particle sampling'
-      ;;
-    *)
-      printf '%s\n' 'Movie import sampling'
-      ;;
-  esac
-}
-
-resolution_threshold_for_root() {
-  local system_name
-
-  system_name=$(basename "$1")
-  if [[ "$system_name" == "test_single_workflow" || "$system_name" == test_single_workflow_* ]]; then
-    printf '%s\n' "$SINGLE_WORKFLOW_RESOLUTION_THRESHOLD_ANGSTROM"
-  else
-    printf '%s\n' "$FINAL_RESOLUTION_THRESHOLD_ANGSTROM"
-  fi
 }
 
 max_iter_for_dir() {
@@ -2677,7 +2628,6 @@ write_pages_site() {
   local volume_smpd
   local fallback_symmetry
   local original_smpd
-  local original_smpd_label
   local result_status
   local result_class
   local has_ground_truth
@@ -2922,7 +2872,7 @@ HTML_INDEX_HEAD
     fi
 
     ROOT="$system_root"
-    resolution_threshold=$(resolution_threshold_for_root "$system_root")
+    resolution_threshold=$FINAL_RESOLUTION_THRESHOLD_ANGSTROM
     sections=()
     while IFS= read -r section; do
       sections+=("$section")
@@ -2987,7 +2937,6 @@ HTML_INDEX_HEAD
     fi
 
     original_smpd=$(original_sampling_for_root "$system_root" || true)
-    original_smpd_label=$(input_sampling_label_for_root "$system_root")
 
     if [[ -z "$final_resolution" ]]; then
       result_status="NOT EVALUATED"
@@ -3072,7 +3021,7 @@ HTML_INDEX_HEAD
     fi
     if [[ -n "$original_smpd" || $has_ground_truth -eq 1 ]]; then
       printf '<span>%s: %s</span>' \
-        "$(printf '%s' "$original_smpd_label" | html_escape)" \
+        'Movie import sampling' \
         "$(html_metric_value "$original_smpd" ' Å/px')" >> "$output_dir/index.html"
     fi
     if [[ -n "$final_smpd" || $has_ground_truth -eq 1 ]]; then
