@@ -96,7 +96,10 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
+      # The list of reports on main now, not when this run started: a report added since then would be left out of the site
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - uses: actions/download-artifact@v4
         with:
           name: simple-data-sets-report-${{ github.run_number }}

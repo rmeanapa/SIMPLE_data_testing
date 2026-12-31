@@ -89,7 +89,10 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # The list of reports on main now, not when this run started: a report added since then would be left out of the site
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Restore the latest main report and all peer reports
         env:
           GH_TOKEN: ${{ github.token }}
