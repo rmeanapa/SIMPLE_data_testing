@@ -60,9 +60,14 @@ jobs:
           SETS: ${{ inputs.sets }}
           PLATFORMS: ${{ inputs.platforms }}
           SEEDS: ${{ inputs.seeds || '1' }}
+          REF: ${{ inputs.ref || 'master' }}
         run: |
+          # The history is of SIMPLE's master only: a branch neither changes it nor shows it
+          history=()
+          [[ $REF != master ]] || history=(--history "$ROOT/history.json")
           bash auto_valid/submit.sh "$CAMPAIGN" --source "$ROOT/SIMPLE.git" --sets "$SETS" \
-            --platforms "$PLATFORMS" --seeds "$SEEDS" --time 6:00:00 --deadline 20 --wait
+            --platforms "$PLATFORMS" --seeds "$SEEDS" \
+            --time 6:00:00 --gpu-time 1:00:00 --deadline 20 "${history[@]}" --wait
       - name: Cancel the Slurm jobs of a cancelled run
         if: cancelled()
         run: |
@@ -72,6 +77,8 @@ jobs:
         run: |
           [[ -d $CAMPAIGN ]] || exit 0
           cat "$CAMPAIGN"/logs/report-*.log 2>/dev/null || true
+          missed=$(cat "$CAMPAIGN"/logs/report-*.log 2>/dev/null | grep -c '^NOT RUN' || true)
+          (( ${missed:-0} == 0 )) || echo "::warning::$missed runs were not run: no GPU was free in time"
           if [[ -f $CAMPAIGN/report/summary.tsv ]]; then
             { echo '```'; cut -f2-5,7-9,12 "$CAMPAIGN/report/summary.tsv"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi

@@ -1,7 +1,8 @@
-# name	mlx	partition	constraint	gres	cpus	mem	max_jobs	label
+# name	mlx	partition	constraint	gres	cpus	mem	max_jobs	required	label
 # One build and one job array per row. The first mlx=no row is the CPU that speed-ups are measured against.
+# required=no: a run that found no free node before the deadline does not fail the report, until it is missed three days in a row.
 # SIMPLE's GPU library needs compute capability 7.5: the P100 (6.0) and V100 (7.0) nodes cannot run mlx=yes.
-cpu	no	norm,csbdevel	x6342	-	16	128G	8	CPU node, Xeon 6342
-l40s	yes	gpu	-	gpu:l40s:1	16	128G	4	NVIDIA L40S
-a100	yes	gpu	-	gpu:a100:1	16	128G	2	NVIDIA A100 80GB
-h200	yes	gpu	-	gpu:h200:1	16	128G	2	NVIDIA H200 NVL
+cpu	no	norm,csbdevel	x6342	-	16	128G	8	yes	CPU node, Xeon 6342
+l40s	yes	gpu	-	gpu:l40s:1	16	128G	4	yes	NVIDIA L40S
+a100	yes	gpu	-	gpu:a100:1	16	128G	2	no	NVIDIA A100 80GB
+h200	yes	gpu	-	gpu:h200:1	16	128G	2	no	NVIDIA H200 NVL

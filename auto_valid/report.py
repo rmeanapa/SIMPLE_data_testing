@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Report of a consensus benchmark: results.tsv, summary.tsv and index.html in CAMPAIGN/report.
 
-Usage: report.py CAMPAIGN. Exits with 1 when a planned run failed, is missing or missed a limit of sets.tsv.
+Usage: report.py CAMPAIGN [HISTORY.json]. Exits with 1 when a planned run failed, is missing or missed a limit of
+sets.tsv, when a run on a required platform found no free node before the deadline, and when the history shows a
+dataset not run on a platform for the third time in a row (counted once a day).
 Standard library only, Python 3.6 or newer (the cluster's system Python)."""
 import csv
 import html
@@ -13,6 +15,8 @@ import statistics
 import sys
 
 NO_RESULT = "no result (not started, still running, or the node was lost)"
+NOT_RUN = "not run: no free node before the deadline"
+MISSES = 3  # that many days in a row without a run fail the report
 ANGLES = [x / 4 for x in range(0, 41)]  # the cumulative distribution's degrees, 0 to 10
 
 
@@ -98,6 +102,70 @@ def column_max(path, index=0):
     return max((v for v in values if v is not None), default=None)
 
 
+def task_ids(text):
+    """The numbers in Slurm's list of waiting array tasks, such as [3,5-7%2]."""
+    ids = []
+    for part in text.strip("[]").split("%")[0].split(","):
+        first, _, last = part.partition("-")
+        ids += range(int(first), int(last or first) + 1)
+    return {str(i) for i in ids}
+
+
+def never_started(campaign):
+    """The runs that Slurm removed at the deadline before they started. A run lost to a failed build is not one."""
+    if not (campaign / "slurm.txt").is_file() or not (campaign / "jobs.txt").is_file():
+        return set()
+    jobs = {job: (kind, platform) for kind, platform, job in
+            (line.split() for line in (campaign / "jobs.txt").read_text().splitlines())}
+    builds, tasks = {}, []
+    for line in (campaign / "slurm.txt").read_text().splitlines():
+        job, state, start = line.split("|")
+        job, _, index = job.partition("_")
+        kind, platform = jobs[job]
+        late = state.split()[0] == "DEADLINE" and start in ("None", "Unknown")
+        if kind == "build":
+            builds[platform] = "late" if late else state
+        elif index:
+            tasks.append((platform, index, late, state.split()[0] == "CANCELLED" and start in ("None", "Unknown")))
+    lost = set()
+    for platform, index, late, cancelled in tasks:
+        build = builds.get(platform, "COMPLETED")
+        if (late and build in ("late", "COMPLETED")) or (cancelled and build == "late"):
+            lost |= task_ids(index)
+    return lost
+
+
+def remember(path, info, runs, rows):
+    """Update the history with this campaign; give each row that was not run its last result and its misses."""
+    history = json.loads(path.read_text()) if path.is_file() else {}
+    date = info["submitted"][:10]
+    for row in rows:
+        entry = history.setdefault("{program} {set} {platform}".format(**row), {"ran": "", "missed": [], "last": None})
+        states = [r["status"] for r in runs if all(r[k] == row[k] for k in ("program", "set", "platform"))]
+        if any(s not in (NOT_RUN, NO_RESULT) for s in states):
+            entry["ran"] = max(entry["ran"], date)
+            entry["missed"] = [d for d in entry["missed"] if d > date]
+        elif all(s == NOT_RUN for s in states) and date > entry["ran"]:
+            entry["missed"] = sorted(set(entry["missed"] + [date]))
+        if "ok" in states and (not entry["last"] or date >= entry["last"]["date"]):
+            entry["last"] = dict(date=date, commit=info.get("commit", "?")[:9], row=dict(row))
+        if row["not_run"]:
+            row["last"], row["missed"] = entry["last"], len(entry["missed"])
+    fresh = path.with_name(path.name + ".new")
+    fresh.write_text(json.dumps(history, indent=1, sort_keys=True))
+    fresh.replace(path)
+
+
+def shown(row):
+    """The row as the page shows it: a dataset that was not run keeps its last values, with their date and commit."""
+    if not row["not_run"]:
+        return row
+    last = row.get("last")
+    if not last:
+        return dict(row, runs="not run")
+    return dict(last["row"], label=row["label"], runs="not run; values of {} (SIMPLE {})".format(last["date"], last["commit"]))
+
+
 def read_run(campaign, plan, mlx):
     index, program, platform, name, seed = plan
     path = campaign / "runs" / program / platform / "{}_s{}".format(name, seed)
@@ -172,6 +240,7 @@ def summarize(runs, sets, platforms, program):
                 continue
             row = dict(program=program, set=one["name"], platform=p["name"], label=p["label"],
                        runs="{}/{}".format(len(mine), len(planned)))
+            row["not_run"] = all(r["status"] == NOT_RUN for r in planned)
             times = [r["wall_s"] for r in mine.values()]
             row["wall_s"], row["wall_sd"] = mean(times), statistics.stdev(times) if len(times) > 1 else None
             common = sorted(set(mine) & set(good.get(base, {})))
@@ -349,7 +418,7 @@ def pose_charts(runs, sets, platforms, slots, key, truth):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     campaign = Path(sys.argv[1])
     info, sets, platforms = keyvals(campaign / "campaign.txt"), table(campaign / "sets.tsv"), table(campaign / "platforms.tsv")
@@ -358,7 +427,10 @@ def main():
     slots = {p["name"]: "s{}".format(i + 1) for i, p in enumerate(platforms)}
     plans = [line.split("\t") for line in (campaign / "runs.tsv").read_text().splitlines()]
     runs = [read_run(campaign, plan, mlx[plan[2]]) for plan in plans]
+    late = never_started(campaign)
     for run in runs:
+        if run["status"] == NO_RESULT and run["id"] in late:
+            run["status"] = NOT_RUN
         judge(run, limits[run["set"]])
     truth = {}
     for one in sets:
@@ -372,10 +444,16 @@ def main():
     # The report may be published: the machines' names stay beside it, in the campaign
     write_tsv(campaign / "hosts.tsv", runs, ["id", "platform", "set", "seed", "status", "host"])
     rows3, rows2 = (summarize(runs, sets, platforms, program) for program in ("solve3D", "solve2D"))
+    if len(sys.argv) == 3:
+        remember(Path(sys.argv[2]), info, runs, rows3 + rows2)
     write_tsv(report / "summary.tsv", rows3 + rows2, ["program", "set", "platform", "runs", "wall_s", "wall_sd", "speedup", "agreement",
               "median_deg", "mean_deg", "p95_deg", "fsc143_A", "class_res_A", "host_GiB", "gpu_GiB"])
+    required = {p["name"] for p in platforms if p.get("required", "yes") == "yes"}
     failed = [r for r in runs if r["status"] != "ok"]
-    broken = [r for r in failed if r["status"] != NO_RESULT]
+    waiting = [r for r in failed if r["status"] == NOT_RUN]
+    broken = [r for r in failed if r["status"] not in (NO_RESULT, NOT_RUN)]
+    unknown = len(failed) - len(broken) - len(waiting)
+    overdue = [r for r in rows3 + rows2 if r.get("missed", 0) >= MISSES]
     judged = any(number(s.get(k)) is not None for s in sets for k in ("min_agreement", "max_fsc143"))
     keys = legend([(slots[p["name"]], p["label"]) for p in platforms])
     page = ["<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
@@ -383,16 +461,24 @@ def main():
             "<p class='soft'>SIMPLE {} · submitted {} · seeds {}{}</p>".format(*(html.escape(x) for x in (
                 info.get("commit", "?")[:9], info.get("submitted", "?"), info.get("seeds", "?"),
                 " · solve3D options " + info["options"] if info.get("options") else ""))),
-            "<p><b>{} of {} runs completed, {} failed, {} without a result.</b> {}</p>".format(
-                len(runs) - len(failed), len(runs), len(broken), len(failed) - len(broken), "Limits of sets.tsv are applied." if judged
+            "<p><b>{} of {} runs completed, {} failed{}{}.</b> {}</p>".format(
+                len(runs) - len(failed), len(runs), len(broken),
+                ", {} not run because no node was free in time".format(len(waiting)) if waiting else "",
+                ", {} without a result".format(unknown) if unknown else "", "Limits of sets.tsv are applied." if judged
              else "No accuracy limits are set, so accuracy is reported and not judged.")]
+    if waiting:
+        page.append("<p>Where a dataset was not run, the table shows its last values with their date and SIMPLE commit, and "
+                    "their speed-up is over the CPU run of that same campaign. The charts show this campaign only.</p>")
+    if overdue:
+        page.append("<p><b>Not run {} times in a row or more:</b> {}</p>".format(MISSES, html.escape(", ".join(
+            "{} on {} ({})".format(r["set"].replace("_valid", ""), r["label"], r["missed"]) for r in overdue))))
     if rows3:
         page += ["<h2>solve3D against the consensus poses</h2>", html_table(
             ["Dataset", "Platform", "Runs", "Wall time (s)", "± SD", "Speed-up", "Poses within 10°", "Median angle (°)",
              "Mean (°)", "95 % (°)", "FSC 0.143 (Å)", "Consensus map (Å)", "Host (GiB)", "GPU (GiB)"],
             [[r["set"].replace("_valid", ""), r["label"], r["runs"], fmt(r["wall_s"], 0), fmt(r["wall_sd"], 0), fmt(r.get("speedup"), 2, "×"),
               fmt(r["agreement"], 3), fmt(r["median_deg"]), fmt(r["mean_deg"]), fmt(r["p95_deg"]), fmt(r["fsc143_A"]),
-              fmt(truth.get(r["set"], (None,))[0]), fmt(r["host_GiB"], 1), fmt(r["gpu_GiB"], 1)] for r in rows3]),
+              fmt(truth.get(r["set"], (None,))[0]), fmt(r["host_GiB"], 1), fmt(r["gpu_GiB"], 1)] for r in map(shown, rows3)]),
             "<p class='soft'>Times are means over the seeds; accuracy values are medians. Speed-up is the CPU node's time over the GPU node's, on the "
             "seeds completed on both; the host CPUs differ between node types (table Machines). FSC is the corrected half-map FSC of each run. "
             "Angles compare each particle's orientation with the consensus of SIMPLE's own runs on the same images: agreement shows that a run "
@@ -407,16 +493,17 @@ def main():
         page += ["<h2>solve2D: speed and class resolution</h2>", html_table(
             ["Dataset", "Platform", "Runs", "Wall time (s)", "± SD", "Speed-up", "Class resolution (Å)", "Host (GiB)", "GPU (GiB)"],
             [[r["set"].replace("_valid", ""), r["label"], r["runs"], fmt(r["wall_s"], 0), fmt(r["wall_sd"], 0), fmt(r.get("speedup"), 2, "×"),
-              fmt(r["class_res_A"]), fmt(r["host_GiB"], 1), fmt(r["gpu_GiB"], 1)] for r in rows2]),
+              fmt(r["class_res_A"]), fmt(r["host_GiB"], 1), fmt(r["gpu_GiB"], 1)] for r in map(shown, rows2)]),
             "<p class='soft'>Class resolution is FRC = 0.143, the median over the particles of their class's value, then over the seeds.</p>",
             "<h2>solve2D: elapsed time</h2><p class='soft'>G is the final greedy pass, End the program's exit.</p>", keys, time_charts(runs, sets, platforms, "solve2D", slots)]
     if broken:
         page += ["<h2>Failed runs</h2>", html_table(["Run", "Status"], [
             ["{program} {platform} {set} seed {seed}".format(**r), r["status"]] for r in broken])]
-    if len(failed) > len(broken):
-        page.append("<h2>Runs without a result</h2>")
+    for title, status in (("Not run, no node was free in time", NOT_RUN), ("Runs without a result", NO_RESULT)):
+        if any(r["status"] == status for r in failed):
+            page.append("<h2>{}</h2>".format(title))
         for p in platforms:
-            lost = [r for r in failed if r["status"] == NO_RESULT and r["platform"] == p["name"]]
+            lost = [r for r in failed if r["status"] == status and r["platform"] == p["name"]]
             if lost:
                 page.append("<p><b>{}</b> ({}): {}</p>".format(html.escape(p["label"]), len(lost), html.escape(", ".join(
                     "{} seed {}".format(r["set"].replace("_valid", ""), r["seed"]) for r in lost))))
@@ -432,10 +519,13 @@ def main():
              "<p>All values: <a href='summary.tsv'>summary.tsv</a>, one row per run: <a href='results.tsv'>results.tsv</a>.</p>",
              "<script>", SCRIPT, "</script></html>"]
     (report / "index.html").write_text("".join(page), encoding="utf-8")
+    wrong = [r for r in failed if r["status"] != NOT_RUN or r["platform"] in required]
     for run in failed:
-        print("FAILED {program} {platform} {set} seed {seed}: {status}".format(**run))
+        print(("FAILED" if run in wrong else "NOT RUN") + " {program} {platform} {set} seed {seed}: {status}".format(**run))
     print("{} of {} runs completed; report: {}".format(len(runs) - len(failed), len(runs), report / "index.html"))
-    return 1 if failed else 0
+    for row in overdue:
+        print("FAILED {program} {platform} {set}: not run {missed} times in a row".format(**row))
+    return 1 if wrong or overdue else 0
 
 
 if __name__ == "__main__":

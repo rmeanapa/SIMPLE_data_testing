@@ -24,7 +24,21 @@ the report again at any time; runs without a result are listed as failed.
 sets, seeds, platforms or a branch. Campaigns are in `/scratch/cluster_scratch/$USER/auto_valid_nightly`; their
 builds are deleted after the run and the campaigns after 14 days. Only the report is uploaded, without
 machine names, because this repository is public; the logs and `hosts.tsv` stay in the campaign. A failed build, run or registration fails the night,
-as does a run Slurm could not finish within 20 hours. Accuracy fails it only once `sets.tsv` holds limits.
+as does accuracy once `sets.tsv` holds limits.
+
+### When the GPUs are busy
+
+- Slurm removes a run that has not started once its time limit no longer fits into the 20 hours: after 19 hours for a
+  GPU run, 14 for a CPU run. The report lists it as **not run**, apart from the failed ones.
+- `required` in `platforms.tsv` says whether that fails the night: it does for the CPU and the L40S, not for the A100
+  and the H200, of which the cluster has few.
+- A dataset not run on a platform for the third time in a row fails the night on any platform. Misses count once a day.
+- The page's table keeps the last values of what was not run, with their date and SIMPLE commit. Their speed-up is over
+  the CPU run of that same night. The charts show the last night only.
+- GPU builds and runs have a limit of 1 hour, so that Slurm can fit them into gaps; the longest took 25 minutes.
+
+The last values and the misses are in `auto_valid_nightly/history.json` (`submit.sh --history`), for SIMPLE's `master` only.
+Delete the file to start anew.
 
 ## What is compared
 

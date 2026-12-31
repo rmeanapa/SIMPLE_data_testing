@@ -10,16 +10,20 @@
 #   --builds DIR        reuse the finished builds of another campaign (same platforms)
 #   --data DIR          the packages (default: ~/elmlund/testing-datasets/auto_valid)
 #   --time H:MM:SS      limit of one run (default: 12:00:00)
-#   --deadline HOURS    Slurm removes what cannot finish within HOURS from now; the report lists it as failed
+#   --gpu-time H:MM:SS  limit of one run, and of the build, on a GPU platform (default: --time; build 4:00:00)
+#   --deadline HOURS    Slurm removes what cannot finish within HOURS from now; the report lists it as not run
+#   --history FILE      results of earlier campaigns, read and updated: the page shows a dataset's last result where
+#                       it was not run, and three days in a row without a run fail the report
 #   --wait              stay until the report is written; the exit status is the report's
 #   --dry-run           write the campaign directory and print the jobs, submit nothing
-# Returns at once without --wait. A last job writes CAMPAIGN/report/index.html and fails if any run failed.
+# Returns at once without --wait. A last job writes CAMPAIGN/report/index.html; it fails if a run failed, or was not
+# run on a platform that platforms.tsv requires.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 die() { echo "submit.sh: $*" >&2; exit 2; }
-[[ $# -ge 1 && $1 != -* ]] || { sed -n '2,17p' "$0"; exit 2; }
+[[ $# -ge 1 && $1 != -* ]] || { sed -n '2,21p' "$0"; exit 2; }
 campaign=$(realpath -m -- "$1"); shift
-source='' platforms='' sets='' seeds='1 2 3' programs='solve3D' options='' builds='' deadline='' wait=no dry=no
+source='' platforms='' sets='' seeds='1 2 3' programs='solve3D' options='' builds='' deadline='' history='' gpu_limit='' wait=no dry=no
 data=$HOME/elmlund/testing-datasets/auto_valid limit=12:00:00
 while (( $# )); do
     case $1 in --dry-run) dry=yes; shift; continue ;; --wait) wait=yes; shift; continue ;; esac
@@ -27,7 +31,8 @@ while (( $# )); do
     case $1 in
         --source) source=$2 ;; --platforms) platforms=$2 ;; --sets) sets=$2 ;; --seeds) seeds=$2 ;;
         --programs) programs=$2 ;; --options) options=$2 ;; --builds) builds=$(realpath -- "$2") ;;
-        --data) data=$2 ;; --time) limit=$2 ;; --deadline) deadline=$2 ;; *) die "unknown option $1" ;;
+        --data) data=$2 ;; --time) limit=$2 ;; --deadline) deadline=$2 ;;
+        --gpu-time) gpu_limit=$2 ;; --history) history=$(realpath -m -- "$2") ;; *) die "unknown option $1" ;;
     esac
     shift 2
 done
@@ -84,6 +89,7 @@ submit() {
     else sbatch --parsable "$@"; fi
 }
 runs=()
+jobs=()
 until=()
 [[ -z $deadline ]] || until=(--deadline="now+${deadline}hours")
 for p in $platforms; do
@@ -91,24 +97,28 @@ for p in $platforms; do
     where=(--partition="$partition" --nodes=1 --ntasks=1 --cpus-per-task="$cpus" --chdir="$campaign" ${until[@]+"${until[@]}"})
     [[ $constraint == - ]] || where+=(--constraint="$constraint")
     [[ $gres == - ]] || where+=(--gres="$gres")
+    time=$limit build_time=4:00:00
+    [[ $mlx == no || -z $gpu_limit ]] || time=$gpu_limit build_time=$gpu_limit
     after=()
     if [[ -z $builds ]]; then
-        b=$(submit "${where[@]}" --mem=64G --time=4:00:00 --job-name="av-build-$p" --output="$campaign/logs/build-$p-%j.log" \
+        b=$(submit "${where[@]}" --mem=64G --time="$build_time" --job-name="av-build-$p" --output="$campaign/logs/build-$p-%j.log" \
             "$campaign/scripts/build.sh" "$campaign" "$p" "$mlx")
         echo "build $p $b" | tee -a "$campaign/jobs.txt"
+        jobs+=("$b")
         after=(--dependency="afterok:$b" --kill-on-invalid-dep=yes)
     fi
     index=$(awk -F'\t' -v p="$p" '$3==p {printf "%s%s", c, $1; c=","}' "$campaign/runs.tsv")
     # --signal: a run at its limit gets 5 minutes to bring its logs back
-    a=$(submit "${where[@]}" ${after[@]+"${after[@]}"} --mem="$mem" --time="$limit" --signal=B:TERM@300 --job-name="av-$p" \
+    a=$(submit "${where[@]}" ${after[@]+"${after[@]}"} --mem="$mem" --time="$time" --signal=B:TERM@300 --job-name="av-$p" \
         --array="$index%$max_jobs" --output="$campaign/logs/run-$p-%A_%a.log" "$campaign/scripts/run_one.sh" "$campaign")
     echo "runs $p $a" | tee -a "$campaign/jobs.txt"
-    runs+=("$a")
+    runs+=("$a"); jobs+=("$a")
 done
+# slurm.txt tells the report which jobs never started.
 # The wait: files a run has just written can take a while to show on another node
 report=(--partition=norm --ntasks=1 --cpus-per-task=1 --mem=4G --time=0:30:00 --job-name=av-report --chdir="$campaign"
     --dependency="afterany:$(IFS=:; echo "${runs[*]}")" --output="$campaign/logs/report-%j.log"
-    --wrap="sleep 120; python3 -I scripts/report.py '$campaign'")
+    --wrap="sleep 120; sacct -X -n -P --array -j $(IFS=,; echo "${jobs[*]}") -o JobID,State,Start > slurm.txt; python3 -I scripts/report.py '$campaign' ${history:+'$history'}")
 echo "$i runs of ${commit:0:9} in $campaign"
 [[ $wait == no ]] || report=(--wait "${report[@]}")
 # sbatch --wait prints the job's number at once and returns the job's exit status; pipefail passes it on
