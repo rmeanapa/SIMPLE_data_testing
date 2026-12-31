@@ -57,6 +57,11 @@ jobs:
             ci_runs/**/topk_comparison/**/source_recipe.sh
             ci_runs/**/topk_comparison/logs/
             ci_runs/**/topk_comparison/jobs.tsv
+      - name: Keep the files of a failed run and show where they are
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash .github/scripts/keep_failed_run.sh topk_comparison "$RUN_DIR/topk_comparison/site" "$RUN_DIR"/*
       - name: Package topk_comparison webpage assets
         if: always()
         run: bash .github/scripts/package_report_site.sh "$RUN_DIR/topk_comparison/site" "$RUN_DIR/topk_comparison/webpage"

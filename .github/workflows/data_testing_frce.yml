@@ -32,8 +32,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Test the build script
-        run: bash .github/scripts/test_build_simple.sh
+      - name: Test the build script and the keeping of failed runs
+        run: |
+          bash .github/scripts/test_build_simple.sh
+          bash .github/scripts/test_keep_failed_run.sh
 
       - name: Build SIMPLE for this run
         env:
@@ -42,16 +44,28 @@ jobs:
         run: bash .github/scripts/build_simple.sh "$SIMPLE_SOURCE_DIR" --exclude-gtk
 
       - name: Run tests
+        id: tests
         run: ./submit_data_testing.sh
 
+      # A failed dataset is reported as such, so the page is made whenever the tests were started
       - name: Prepare report for Pages
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         run: |
+          mkdir -p $SIMPLE_SYSTEMS test_simulated_workflow_1jxy test_simulated_workflow_6vxx
           ./make_report.sh $SIMPLE_SYSTEMS test_simulated_workflow_1jxy test_simulated_workflow_6vxx
 
+      - name: Keep the files of a failed run and show where they are
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash .github/scripts/keep_failed_run.sh datasets "build" $SIMPLE_SYSTEMS test_simulated_workflow_1jxy test_simulated_workflow_6vxx logs jobs.txt LOG_*
+
       - name: Package main webpage assets
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         run: bash .github/scripts/package_report_site.sh build report-site
 
       - name: Upload downloadable artifact
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
         with:
           name: simple-data-sets-report-${{ github.run_number }}
@@ -66,6 +80,7 @@ jobs:
   deploy_pages:
     name: Deploy report to GitHub Pages
     needs: build_self_hosted
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-latest
     concurrency:
       group: simple-report-pages

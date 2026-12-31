@@ -65,12 +65,20 @@ def planted(what, name, old, new, text):
     f = run / name; was = f.read_text(); assert old in was
     f.write_text(was.replace(old, new)); expect(what, 1, text); f.write_text(was)
 planted("a failed run fails", "result.txt", "status=ok", "status=solve3D exited with 1", "exited with 1")
+planted("the page shows where a failed run's files are", "result.txt", "status=ok", "status=solve3D exited with 1\nkept=/keep/<here>", "exited with 1")
+page = (c / "report/index.html").read_text(); assert "/keep/&lt;here&gt;" in page and "recvol_state01_stage01_pproc.mrc" in page, page[-3000:]
 planted("a missing FSC crossing fails", "rec_final_state01_fsc.tsv", "crossed 2.740000E+00", "absent NA", "no value for fsc143_A")
 planted("an idle card fails", "nvidia.csv", "4096, 90, 200\n2048, 10", "4096, 0, 200\n2048, 0", "never busy")
 shutil.move(str(run), str(work / "aside")); expect("a run without a result fails", 1, "no result"); shutil.move(str(work / "aside"), str(run))
 t = (c / "sets.tsv").read_text()
 def lowest(): return [l.split("\t")[-1] for l in (c / "report/summary.tsv").read_text().splitlines() if l.startswith("solve3D\tbgal_valid\tl40s")]
 (c / "sets.tsv").write_text(t.replace("1.275\t-\t-", "1.275\t0.85\t-"))
+def asked(status):   # as the run's job asks, before it deletes its files
+    index = next(l.split("\t")[0] for l in plan if l.split("\t")[1:] == ["solve3D", "l40s", "bgal_valid", "1"])
+    out = subprocess.run([sys.executable, "-I", str(here / "report.py"), "--judge", str(c), index], stdout=subprocess.PIPE, universal_newlines=True)
+    assert out.returncode == 0 and out.stdout.strip() == status, out; print("ok: a run's own job is told", status)
+asked("ok"); f = run / "consensus_agreement.csv"; was = f.read_text(); f.write_text(was.replace("0,,,100,0,0,0,90,.9", "0,,,100,0,0,0,12,.12"))
+asked("agreement 0.120 below 0.850"); f.write_text(was)
 planted("one bad seed fails", "consensus_agreement.csv", "0,,,100,0,0,0,90,.9", "0,,,100,0,0,0,12,.12", "agreement 0.120 below 0.850")
 assert lowest() == ["0.12"], lowest(); print("ok: the lowest seed shows it")
 (c / "sets.tsv").write_text(t.replace("1.275\t-\t-", "1.275\t0.95\t-")); expect("a missed agreement limit fails", 1, "below 0.950")

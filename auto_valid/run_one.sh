@@ -10,7 +10,8 @@ IFS=$'\t' read -r _ project old_root pgrp mskdiam ncls _ < <(awk -F'\t' -v n="$s
 data=$(sed -n 's/^data=//p' "$campaign/campaign.txt")
 options=$(sed -n 's/^options=//p' "$campaign/campaign.txt")
 out=$campaign/runs/$program/$platform/${set}_s$seed
-rm -rf -- "$out"; mkdir -p "$out"          # a requeued task starts afresh
+keep=$(sed -n 's/^keep=//p' "$campaign/campaign.txt")/$program/$platform/${set}_s$seed
+rm -rf -- "$out" "$keep"; mkdir -p "$out"          # a requeued task starts afresh
 work='' watch='' smi='' child='' status=setup
 note() { printf '%s=%s\n' "$1" "$2" >> "$out/result.txt"; }
 finish() {
@@ -33,9 +34,20 @@ finish() {
                 mkdir -p "$out/failed_logs/$(dirname "$f")"; tail -c 200000 "$f" > "$out/failed_logs/$f"
             done
         fi
-        cd /; rm -rf -- "$work"
     fi
     note status "$status"
+    if [[ -n $work ]]; then
+        # What the report will call failed, a missed limit too, keeps all its files but the copy of the package.
+        # No answer from the report counts as failed.
+        if [[ $(python3 -I "$campaign/scripts/report.py" --judge "$campaign" "$id") != ok ]]; then
+            if mkdir -p "$keep" && find "$work" -mindepth 1 -maxdepth 1 ! -name data -exec cp -a -t "$keep" {} + && chmod -R g+rX "$keep"; then
+                note kept "$keep"
+            else
+                note kept "incomplete, copying failed: $keep"
+            fi
+        fi
+        cd /; rm -rf -- "$work"
+    fi
     [[ $status == ok ]] || { echo "run $id ($program $platform $set seed $seed): $status" >&2; exit 1; }
     exit 0
 }

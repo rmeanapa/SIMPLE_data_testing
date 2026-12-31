@@ -87,4 +87,12 @@ LOG
     grep -q 'FSC=0.5 resolution: 4.497 A' "$work/$format-site/reports/report_betagal.html" || \
         fail "$format solve3D FSC=0.5 summary incorrect"
 done
+# A dataset whose job wrote nothing is shown as not evaluated, beside the others
+mkdir "$work/nanox"
+GITHUB_ACTIONS=false REPORT_OUTPUT="$work/empty.html" REPORT_SITE_DIR="$work/empty-site" \
+    REPORT_PREVIOUS_FSC_FILE= REPORT_FSC_HISTORY_FILE= REPORT_PREVIOUS_FSC_URL= REPORT_FSC_HISTORY_URL= \
+    bash "$root/make_report.sh" "$work/nanox" "$work/betagal" > "$work/empty.log" 2>&1 || fail 'An empty dataset stops the report'
+awk -F '\t' '{status[$1]=$4} END {exit !(status["nanox"]=="NOT EVALUATED" && status["betagal"]=="PASS")}' "$work/empty-site/fsc_summary.tsv" || \
+    fail 'An empty dataset is not shown as without a result'
+grep -q 'wrote nothing' "$work/empty-site/reports/report_nanox.html" || fail 'An empty dataset has no report'
 echo 'Dataset FSC recovery, correction precedence, deduplication, ordering, and display checks passed.'

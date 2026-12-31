@@ -62,6 +62,11 @@ jobs:
             ci_runs/**/logs/snr005-*.out
             ci_runs/**/logs/snr005-*.err
             ci_runs/**/jobs.txt
+      - name: Keep the files of a failed run and show where they are
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash .github/scripts/keep_failed_run.sh snr005 "$RUN_DIR/snr005/site" "$RUN_DIR"/*
       - name: Package SNR005 webpage assets
         if: always()
         run: bash .github/scripts/package_report_site.sh "$RUN_DIR/snr005/site" "$RUN_DIR/snr005/webpage"

@@ -2048,8 +2048,11 @@ append_system_report() {
   done < <(log_sections_for_root)
 
   if [[ ${#sections[@]} -eq 0 ]]; then
+    # One dataset without output must not cost the others their report
     echo "No reportable .jpg files or LOG sections found under $ROOT" >&2
-    return 1
+    printf '<section class="system-report"><h1>SIMPLE Test Report - %s</h1><p>This dataset wrote nothing.</p></section>\n' \
+      "$(printf '%s' "$system_label" | html_escape)" >> "$OUTPUT"
+    return 0
   fi
 
   while IFS= read -r candidate; do

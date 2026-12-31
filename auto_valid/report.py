@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Report of a consensus benchmark: results.tsv, summary.tsv and index.html in CAMPAIGN/report.
 
-Usage: report.py CAMPAIGN [HISTORY.json]. Exits with 1 when a planned run failed, is missing or missed a limit of
+Usage: report.py CAMPAIGN [HISTORY.json], or report.py --judge CAMPAIGN ID to print the status of one run. Exits with 1 when a planned run failed, is missing or missed a limit of
 sets.tsv, when a run on a required platform found no free node before the deadline, and when the history shows a
 dataset not run on a platform for the third time in a row (counted once a day).
 Standard library only, Python 3.6 or newer (the cluster's system Python)."""
@@ -174,7 +174,7 @@ def read_run(campaign, plan, mlx):
                status=notes.get("status", NO_RESULT),
                host=notes.get("host", ""), cpu=notes.get("cpu", ""), cores=notes.get("cores", ""),
                gpu=notes.get("gpu", ""), load_before=notes.get("load_before", ""), command=notes.get("command", ""),
-               wall_s=number(notes.get("wall_s")), stages=read_stages(path, program), curve=[], cdf=[])
+               kept=notes.get("kept", ""), wall_s=number(notes.get("wall_s")), stages=read_stages(path, program), curve=[], cdf=[])
     host, card = column_max(path / "memory.txt"), column_max(path / "nvidia.csv")
     run["host_GiB"] = host / 2**30 if host else None
     run["gpu_GiB"] = card / 1024 if card else None
@@ -220,6 +220,14 @@ def judge(run, limits):
         run["status"] = "agreement {:.3f} below {:.3f}".format(run["agreement"], floor)
     elif ceiling is not None and run["fsc143_A"] > ceiling:
         run["status"] = "FSC 0.143 at {:.2f} A, limit {:.2f}".format(run["fsc143_A"], ceiling)
+
+
+def one_run(campaign, index):
+    """The status of one run, limits included: the run's own job asks for it before it deletes the working files."""
+    plan = next(p for p in (line.split("\t") for line in (campaign / "runs.tsv").read_text().splitlines()) if p[0] == index)
+    run = read_run(campaign, plan, next(p["mlx"] for p in table(campaign / "platforms.tsv") if p["name"] == plan[2]))
+    judge(run, next(s for s in table(campaign / "sets.tsv") if s["name"] == run["set"]))
+    return run["status"]
 
 
 def mean(values):
@@ -420,6 +428,9 @@ def pose_charts(runs, sets, platforms, slots, key, truth):
 
 
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == "--judge":
+        print(one_run(Path(sys.argv[2]), sys.argv[3]))
+        return 0
     if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
     campaign = Path(sys.argv[1])
@@ -442,7 +453,7 @@ def main():
     report = campaign / "report"
     report.mkdir(exist_ok=True)
     write_tsv(report / "results.tsv", runs, ["id", "program", "set", "platform", "seed", "status", "wall_s", "agreement", "median_deg",
-              "mean_deg", "p95_deg", "fsc143_A", "class_res_A", "host_GiB", "gpu_GiB", "load_before", "cores", "cpu", "gpu", "command"])
+              "mean_deg", "p95_deg", "fsc143_A", "class_res_A", "host_GiB", "gpu_GiB", "load_before", "cores", "cpu", "gpu", "command", "kept"])
     # The report may be published: the machines' names stay beside it, in the campaign
     write_tsv(campaign / "hosts.tsv", runs, ["id", "platform", "set", "seed", "status", "host"])
     rows3, rows2 = (summarize(runs, sets, platforms, program) for program in ("solve3D", "solve2D"))
@@ -500,8 +511,12 @@ def main():
             "<p class='soft'>Class resolution is FRC = 0.143, the median over the particles of their class's value, then over the seeds.</p>",
             "<h2>solve2D: elapsed time</h2><p class='soft'>G is the final greedy pass, End the program's exit.</p>", keys, time_charts(runs, sets, platforms, "solve2D", slots)]
     if broken:
-        page += ["<h2>Failed runs</h2>", html_table(["Run", "Status"], [
-            ["{program} {platform} {set} seed {seed}".format(**r), r["status"]] for r in broken])]
+        page += ["<h2>Failed runs</h2>", html_table(["Run", "Status", "Files on the cluster"], [
+            ["{program} {platform} {set} seed {seed}".format(**r), r["status"], r["kept"] or "not kept"] for r in broken]),
+            "<p class='soft'>The folder has everything the run wrote, without its copy of the particles. The volumes of solve3D are in "
+            "1_solve3D: recvol_state01_stage01_pproc.mrc to recvol_state01_stage08_pproc.mrc after each stage, "
+            "rec_final_state01_pproc.mrc at the end; a run that stopped early has those of the stages it finished. "
+            "The orthogonal_reprojs_state01_stage*.jpg are pictures of the same volumes.</p>"]
     for title, status in (("Not run, no node was free in time", NOT_RUN), ("Runs without a result", NO_RESULT)):
         if any(r["status"] == status for r in failed):
             page.append("<h2>{}</h2>".format(title))

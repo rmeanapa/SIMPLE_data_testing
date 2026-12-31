@@ -51,6 +51,11 @@ jobs:
             ci_runs/**/logs/streptavidin-*.out
             ci_runs/**/logs/streptavidin-*.err
             ci_runs/**/jobs.txt
+      - name: Keep the files of a failed run and show where they are
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash .github/scripts/keep_failed_run.sh streptavidin "$RUN_DIR/streptavidin/site" "$RUN_DIR"/*
       - name: Package streptavidin webpage assets
         if: always()
         run: bash .github/scripts/package_report_site.sh "$RUN_DIR/streptavidin/site" "$RUN_DIR/streptavidin/webpage"

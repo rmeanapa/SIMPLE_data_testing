@@ -67,7 +67,8 @@ jobs:
           [[ $REF != master ]] || history=(--history "$ROOT/history.json")
           bash auto_valid/submit.sh "$CAMPAIGN" --source "$ROOT/SIMPLE.git" --sets "$SETS" \
             --platforms "$PLATFORMS" --seeds "$SEEDS" \
-            --time 6:00:00 --gpu-time 1:00:00 --deadline 20 "${history[@]}" --wait
+            --time 6:00:00 --gpu-time 1:00:00 --deadline 20 "${history[@]}" \
+            --keep-failed /mnt/beegfs/elmlund/ruben/simple_failed_runs/auto_valid --wait
       - name: Cancel the Slurm jobs of a cancelled run
         if: cancelled()
         run: |

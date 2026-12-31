@@ -14,6 +14,8 @@
 #   --deadline HOURS    Slurm removes what cannot finish within HOURS from now; the report lists it as not run
 #   --history FILE      results of earlier campaigns, read and updated: the page shows a dataset's last result where
 #                       it was not run, and three days in a row without a run fail the report
+#   --keep-failed DIR   where a failed run's files go, volumes of every stage included (default: CAMPAIGN/failed);
+#                       below DIR each campaign has a folder of its own name
 #   --wait              stay until the report is written; the exit status is the report's
 #   --dry-run           write the campaign directory and print the jobs, submit nothing
 # Returns at once without --wait. A last job writes CAMPAIGN/report/index.html; it fails if a run failed, or was not
@@ -21,9 +23,9 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 die() { echo "submit.sh: $*" >&2; exit 2; }
-[[ $# -ge 1 && $1 != -* ]] || { sed -n '2,21p' "$0"; exit 2; }
+[[ $# -ge 1 && $1 != -* ]] || { sed -n '2,23p' "$0"; exit 2; }
 campaign=$(realpath -m -- "$1"); shift
-source='' platforms='' sets='' seeds='1 2 3' programs='solve3D' options='' builds='' deadline='' history='' gpu_limit='' wait=no dry=no
+source='' platforms='' sets='' seeds='1 2 3' programs='solve3D' options='' builds='' deadline='' history='' keep='' gpu_limit='' wait=no dry=no
 data=$HOME/elmlund/testing-datasets/auto_valid limit=12:00:00
 while (( $# )); do
     case $1 in --dry-run) dry=yes; shift; continue ;; --wait) wait=yes; shift; continue ;; esac
@@ -32,12 +34,14 @@ while (( $# )); do
         --source) source=$2 ;; --platforms) platforms=$2 ;; --sets) sets=$2 ;; --seeds) seeds=$2 ;;
         --programs) programs=$2 ;; --options) options=$2 ;; --builds) builds=$(realpath -- "$2") ;;
         --data) data=$2 ;; --time) limit=$2 ;; --deadline) deadline=$2 ;;
-        --gpu-time) gpu_limit=$2 ;; --history) history=$(realpath -m -- "$2") ;; *) die "unknown option $1" ;;
+        --gpu-time) gpu_limit=$2 ;; --keep-failed) keep=$(realpath -m -- "$2") ;; --history) history=$(realpath -m -- "$2") ;; *) die "unknown option $1" ;;
     esac
     shift 2
 done
 [[ -z $deadline || $deadline =~ ^[1-9][0-9]*$ ]] || die '--deadline takes whole hours'
 [[ ! -e $campaign ]] || die "$campaign exists: a campaign is never overwritten"
+if [[ -n $keep ]]; then keep=$keep/${campaign##*/}; else keep=$campaign/failed; fi
+[[ ! -e $keep ]] || die "$keep exists: kept runs are never overwritten"
 [[ -n $source || -n $builds ]] || die 'give --source or --builds'
 [[ $dry == yes ]] || command -v sbatch >/dev/null || die 'no sbatch here'
 data=$(cd -- "$data" && pwd -P) || die 'no data directory'
@@ -77,7 +81,7 @@ else
         commit=$( { gzip -dcf "$campaign/source.tar.gz" || true; } | git get-tar-commit-id) || die "$source is no git archive"
     fi
 fi
-printf '%s\n' "commit=$commit" "data=$data" "options=$options" "seeds=$seeds" "submitted=$(date '+%F %T %Z')" > "$campaign/campaign.txt"
+printf '%s\n' "commit=$commit" "data=$data" "options=$options" "seeds=$seeds" "keep=$keep" "submitted=$(date '+%F %T %Z')" > "$campaign/campaign.txt"
 # runs.tsv: the planned runs. The report counts a planned run without a result as failed.
 i=0
 for p in $platforms; do for seed in $seeds; do for s in $sets; do for g in $programs; do

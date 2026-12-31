@@ -17,12 +17,21 @@ The last job writes `report/index.html`, `report/summary.tsv` (one row per datas
 `report/results.tsv` (one row per run), and fails if any run failed. `python3 -I scripts/report.py CAMPAIGN` makes
 the report again at any time; runs without a result are listed as failed.
 
+### Files of a failed run
+
+A run's files are on the node's own disk and deleted at its end, unless the run failed or missed its limit. Then
+everything it wrote but its copy of the particles goes to `CAMPAIGN/failed`, or below `submit.sh --keep-failed DIR`, and
+the page's table *Failed runs* shows the folder. The volumes are in `1_solve3D`: `recvol_state01_stage01_pproc.mrc` to
+`recvol_state01_stage08_pproc.mrc` after each stage and `rec_final_state01_pproc.mrc` at the end. A run lost with its
+node, or killed by Slurm for its memory, cannot bring its files back.
+
 ## Nightly
 
 `.github/workflows/auto_valid_nightly.yml` runs the seven sets with seed 1 on every platform, on the head of SIMPLE's
 `master`, from the self-hosted runner `CSB_HPC_auto_valid` on a csb login node. *Run workflow* on GitHub takes other
 sets, seeds, platforms or a branch. Campaigns are in `/scratch/cluster_scratch/$USER/auto_valid_nightly`; their
-builds are deleted after the run and the campaigns after 14 days. Only the report is uploaded, without
+builds are deleted after the run and the campaigns after 14 days. The files of failed runs are in
+`/mnt/beegfs/elmlund/ruben/simple_failed_runs/auto_valid/run_<id>_<attempt>` and are never deleted by a workflow. Only the report is uploaded, without
 machine names, because this repository is public; the logs and `hosts.tsv` stay in the campaign. A failed build, run or registration fails the night,
 as does a run below its dataset's `min_agreement`.
 

@@ -57,6 +57,11 @@ jobs:
             ci_runs/**/logs/betagal_pose_cont-*.out
             ci_runs/**/logs/betagal_pose_cont-*.err
             ci_runs/**/jobs.txt
+      - name: Keep the files of a failed run and show where they are
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: bash .github/scripts/keep_failed_run.sh betagal_pose_cont "$RUN_DIR/betagal_pose_cont/site" "$RUN_DIR"/*
       - name: Package betagal_pose_cont webpage assets
         if: always()
         run: bash .github/scripts/package_report_site.sh "$RUN_DIR/betagal_pose_cont/site" "$RUN_DIR/betagal_pose_cont/webpage"
