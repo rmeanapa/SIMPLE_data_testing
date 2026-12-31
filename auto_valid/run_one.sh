@@ -9,8 +9,10 @@ IFS=$'\t' read -r _ mlx _ _ _ cpus _ < <(awk -F'\t' -v n="$platform" '$1==n' "$c
 IFS=$'\t' read -r _ project old_root pgrp mskdiam ncls _ < <(awk -F'\t' -v n="$set" '$1==n' "$campaign/sets.tsv")
 data=$(sed -n 's/^data=//p' "$campaign/campaign.txt")
 options=$(sed -n 's/^options=//p' "$campaign/campaign.txt")
-out=$campaign/runs/$program/$platform/${set}_s$seed
-keep=$(sed -n 's/^keep=//p' "$campaign/campaign.txt")/$program/$platform/${set}_s$seed
+name=$program program=${program%%-*}          # solve3D-<ablation> is solve3D with that ablation's options
+[[ $name == "$program" ]] || options+=" $(awk -F'\t' -v n="${name#*-}" '$1==n {print $3}' "$campaign/ablations.tsv")"
+out=$campaign/runs/$name/$platform/${set}_s$seed
+keep=$(sed -n 's/^keep=//p' "$campaign/campaign.txt")/$name/$platform/${set}_s$seed
 rm -rf -- "$out" "$keep"; mkdir -p "$out"          # a requeued task starts afresh
 work='' watch='' smi='' child='' status=setup
 note() { printf '%s=%s\n' "$1" "$2" >> "$out/result.txt"; }
@@ -48,7 +50,7 @@ finish() {
         fi
         cd /; rm -rf -- "$work"
     fi
-    [[ $status == ok ]] || { echo "run $id ($program $platform $set seed $seed): $status" >&2; exit 1; }
+    [[ $status == ok ]] || { echo "run $id ($name $platform $set seed $seed): $status" >&2; exit 1; }
     exit 0
 }
 fail() { status=$1; finish; }

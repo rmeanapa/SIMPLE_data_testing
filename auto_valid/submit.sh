@@ -7,6 +7,7 @@
 #   --seeds "1 2 3"     random seeds, the same on every platform (default: 1 2 3)
 #   --programs "a b"    solve3D (default: scored against the consensus poses) and/or solve2D (timing only)
 #   --options "k=v ..." further solve3D keys, given to every platform
+#   --ablations "a b"   rows of ablations.tsv (default: none): solve3D also without that part, on the same sets and seeds
 #   --builds DIR        reuse the finished builds of another campaign (same platforms)
 #   --data DIR          the packages (default: ~/elmlund/testing-datasets/auto_valid)
 #   --time H:MM:SS      limit of one run (default: 12:00:00)
@@ -23,16 +24,16 @@
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 die() { echo "submit.sh: $*" >&2; exit 2; }
-[[ $# -ge 1 && $1 != -* ]] || { sed -n '2,23p' "$0"; exit 2; }
+[[ $# -ge 1 && $1 != -* ]] || { sed -n '2,24p' "$0"; exit 2; }
 campaign=$(realpath -m -- "$1"); shift
-source='' platforms='' sets='' seeds='1 2 3' programs='solve3D' options='' builds='' deadline='' history='' keep='' gpu_limit='' wait=no dry=no
+source='' platforms='' sets='' seeds='1 2 3' programs='solve3D' ablations='' options='' builds='' deadline='' history='' keep='' gpu_limit='' wait=no dry=no
 data=$HOME/elmlund/testing-datasets/auto_valid limit=12:00:00
 while (( $# )); do
     case $1 in --dry-run) dry=yes; shift; continue ;; --wait) wait=yes; shift; continue ;; esac
     [[ $# -ge 2 ]] || die "$1 needs a value"
     case $1 in
         --source) source=$2 ;; --platforms) platforms=$2 ;; --sets) sets=$2 ;; --seeds) seeds=$2 ;;
-        --programs) programs=$2 ;; --options) options=$2 ;; --builds) builds=$(realpath -- "$2") ;;
+        --programs) programs=$2 ;; --options) options=$2 ;; --ablations) ablations=$2 ;; --builds) builds=$(realpath -- "$2") ;;
         --data) data=$2 ;; --time) limit=$2 ;; --deadline) deadline=$2 ;;
         --gpu-time) gpu_limit=$2 ;; --keep-failed) keep=$(realpath -m -- "$2") ;; --history) history=$(realpath -m -- "$2") ;; *) die "unknown option $1" ;;
     esac
@@ -62,6 +63,10 @@ for s in $sets; do
 done
 for s in $seeds; do [[ $s =~ ^[0-9]+$ ]] || die "bad seed $s"; done
 for g in $programs; do [[ $g == solve3D || $g == solve2D ]] || die "bad program $g"; done
+for a in $ablations; do
+    [[ -n $(row ablations.tsv "$a") ]] || die "no ablation $a"
+    [[ " $programs " == *' solve3D '* ]] || die 'an ablation needs the program solve3D to compare with'
+done
 
 mkdir -p "$campaign"/{logs,runs,report,scripts}
 cp "$here"/{build.sh,run_one.sh,report.py} "$campaign/scripts/"
@@ -82,11 +87,18 @@ else
     fi
 fi
 printf '%s\n' "commit=$commit" "data=$data" "options=$options" "seeds=$seeds" "keep=$keep" "submitted=$(date '+%F %T %Z')" > "$campaign/campaign.txt"
-# runs.tsv: the planned runs. The report counts a planned run without a result as failed.
+{ grep '^#' "$here/ablations.tsv"; for a in $ablations; do row ablations.tsv "$a"; done; } > "$campaign/ablations.tsv"
+# runs.tsv: the planned runs; the program of an ablation is solve3D-<its name>.
+# The report counts a planned run without a result as failed.
 i=0
 for p in $platforms; do for seed in $seeds; do for s in $sets; do for g in $programs; do
     i=$((i+1)); printf '%s\t%s\t%s\t%s\t%s\n' "$i" "$g" "$p" "$s" "$seed"
-done; done; done; done > "$campaign/runs.tsv"
+done; done
+    for a in $ablations; do
+        [[ $(row ablations.tsv "$a" | cut -f4) == "$p" ]] || continue
+        for s in $sets; do i=$((i+1)); printf '%s\tsolve3D-%s\t%s\t%s\t%s\n' "$i" "$a" "$p" "$s" "$seed"; done
+    done
+done; done > "$campaign/runs.tsv"
 
 submit() {
     if [[ $dry == yes ]]; then printf 'sbatch' >&2; printf ' %q' "$@" >&2; echo >&2; echo DRY

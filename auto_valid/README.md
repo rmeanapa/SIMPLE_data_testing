@@ -33,7 +33,7 @@ sets, seeds, platforms or a branch. Campaigns are in `/scratch/cluster_scratch/$
 builds are deleted after the run and the campaigns after 14 days. The files of failed runs are in
 `/mnt/beegfs/elmlund/failed_runs/auto_valid/run_<id>_<attempt>` and are never deleted by a workflow. Only the report is uploaded, without
 machine names, because this repository is public; the logs and `hosts.tsv` stay in the campaign. A failed build, run or registration fails the night,
-as does a run below its dataset's `min_agreement`.
+as does a run that misses a limit of its dataset in `sets.tsv`.
 
 ### When the GPUs are busy
 
@@ -49,6 +49,17 @@ as does a run below its dataset's `min_agreement`.
 The last values and the misses are in `auto_valid_nightly/history.json` (`submit.sh --history`), for SIMPLE's `master` only.
 Delete the file to start anew.
 
+## Ablations
+
+An ablation runs `solve3D` again with one part switched off, on the same datasets and seeds, to see whether the limits
+would notice that this part is broken. `ablations.tsv` lists them; `submit.sh --ablations NAME` adds them to a campaign.
+The nightly runs `no_nu_filter` (`filt_mode=none`) on the L40S.
+
+The page shows the normal and the ablated runs side by side. An ablated run that **misses** a limit is the good outcome: the
+test noticed. It neither fails the night nor enters the main tables, and its files are not kept. An ablated run that
+crashes does fail the night, and so does one that passes every limit on a dataset of `must_fail` in `ablations.tsv`: `PfCRT_valid`
+for the filter. Where the ablated runs pass every limit, the test cannot vouch for that part of SIMPLE.
+
 ## What is compared
 
 - **One platform is one row of `platforms.tsv`.** Every platform builds the same SIMPLE commit on its own node type
@@ -61,6 +72,8 @@ Delete the file to start anew.
 - **A run fails below `min_agreement`** of `sets.tsv`, its dataset's lowest share of poses within 10°. The limits come
   from three seeds on each platform. The FSC is reported, not judged (`max_fsc143` is `-`): a run with 12 % of the
   poses right still reached 3.76 Å instead of 3.51 Å.
+- **A run also fails above `max_median_deg`**, its dataset's largest median angle to the consensus. It is set between the normal
+  runs and those without the nonuniform filter. `exp_gate` and `ApoF` have none, because there the two overlap.
 - Particles are copied to the node's disk before the clock starts. Nodes are shared, so other jobs can affect the
   times: `load_before` is in `results.tsv`.
 - mlx-fortran follows its main branch; `builds/<platform>/mlxf_commit.txt` records what a build took.

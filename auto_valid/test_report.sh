@@ -14,7 +14,7 @@ sets = ["streptav_valid", "bgal_valid"]
 for t, keep in (("sets.tsv", sets), ("platforms.tsv", names)):
     (c / t).write_text("".join(l for l in (here / t).open() if l.startswith("#") or l.split("\t")[0] in keep))
 # The made-up runs are judged by limits of the test's own
-(c / "sets.tsv").write_text("".join(l if l.startswith("#") else "\t".join(l.split("\t")[:-2] + ["-", "-\n"]) for l in (c / "sets.tsv").open()))
+(c / "sets.tsv").write_text("".join(l if l.startswith("#") else "\t".join(l.split("\t")[:-3] + ["-", "-", "-\n"]) for l in (c / "sets.tsv").open()))
 (c / "campaign.txt").write_text("commit=0123456789\ndata=%s\nseeds=1 2\nsubmitted=made up\noptions=\n" % (work / "data"))
 def fsc(path, res):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -83,6 +83,7 @@ planted("one bad seed fails", "consensus_agreement.csv", "0,,,100,0,0,0,90,.9", 
 assert lowest() == ["0.12"], lowest(); print("ok: the lowest seed shows it")
 (c / "sets.tsv").write_text(t.replace("1.275\t-\t-", "1.275\t0.95\t-")); expect("a missed agreement limit fails", 1, "below 0.950")
 (c / "sets.tsv").write_text(t.replace("1.275\t-\t-", "1.275\t-\t2.7")); expect("a missed resolution limit fails", 1, "limit 2.70")
+(c / "sets.tsv").write_text(t.replace("1.275\t-\t-\t-", "1.275\t-\t-\t0.6")); expect("a missed median-angle limit fails", 1, "median angle 0.67 above 0.60")
 (c / "sets.tsv").write_text(t); expect("the restored campaign passes", 0)
 # Runs that found no node. The states are written as sacct of Slurm 24.11 gave them for such jobs
 (c / "jobs.txt").write_text("".join("build %s %d\nruns %s %d\n" % (p, 10 + k, p, 20 + k) for k, p in enumerate(names)))
@@ -112,5 +113,28 @@ night("2026-01-04"); expect("the third miss in a row fails", 1, "not run 3 times
 back("a100"); night("2026-01-05"); expect("a night with all runs passes again", 0, extra=[str(history)])
 lose("a100"); night("2026-01-06"); expect("and the count starts anew", 0, "NOT RUN", [str(history)]); back("a100")
 lose("l40s"); slurm("l40s", late); expect("a required platform that was not run fails", 1, "FAILED solve3D l40s"); back("l40s")
+# An ablation: the same runs with a part switched off. It misses a limit on one dataset, and passes on the other
+(c / "slurm.txt").unlink(); shutil.copy(str(here / "ablations.tsv"), str(c / "ablations.tsv")); base = (c / "runs.tsv").read_text()
+(c / "sets.tsv").write_text(t.replace("1.275\t-\t-", "1.275\t0.85\t-")); more = []
+for s in sets:
+    shutil.copytree(str(c / "runs/solve3D/l40s" / (s + "_s1")), str(c / "runs/solve3D-no_nu_filter/l40s" / (s + "_s1")))
+    more.append("%d\tsolve3D-no_nu_filter\tl40s\t%s\t1" % (len(plan) + 1 + len(more), s))
+(c / "runs.tsv").write_text(base + "\n".join(more) + "\n"); run = c / "runs/solve3D-no_nu_filter/l40s/bgal_valid_s1"
+expect("an ablation that no limit notices is said so", 0, "NOT NOTICED solve3D-no_nu_filter l40s bgal_valid")
+summary = (c / "report/summary.tsv").read_text()
+f = run / "consensus_agreement.csv"; f.write_text(f.read_text().replace("0,,,100,0,0,0,90,.9", "0,,,100,0,0,0,40,.4"))
+expect("an ablation that misses a limit does not fail the night", 0, "\nNOTICED solve3D-no_nu_filter l40s bgal_valid seed 1: agreement 0.400 below 0.850")
+page = (c / "report/index.html").read_text()
+assert "<td>bgal</td><td>1/1</td><td>0.900</td><td>0.400</td>" in page and "<b>1 of 2 datasets</b>" in page and "0 failed" in page, page[-6000:]
+assert (c / "report/summary.tsv").read_text() == summary; print("ok: the page shows both, and the normal values do not change")
+out = subprocess.run([sys.executable, "-I", str(here / "report.py"), "--judge", str(c), more[1].split("\t")[0]], stdout=subprocess.PIPE, universal_newlines=True).stdout
+assert out == "ok\n", out; print("ok: the files of an ablation that misses a limit are not kept")
+table_ = (c / "ablations.tsv").read_text(); assert "\tPfCRT_valid" in table_; (c / "ablations.tsv").write_text(table_.replace("\tPfCRT_valid", "\tbgal_valid"))
+expect("an ablation that must miss a limit and does passes", 0, "NOTICED solve3D-no_nu_filter l40s bgal_valid")
+planted("an ablation that must miss a limit and does not fails", "consensus_agreement.csv", "0,,,100,0,0,0,40,.4", "0,,,100,0,0,0,90,.9", "but must miss one")
+assert "although it must miss one:</b> bgal seed 1" in (c / "report/index.html").read_text(); (c / "ablations.tsv").write_text(table_)
+planted("an ablation that crashes fails", "result.txt", "status=ok", "status=solve3D exited with 1", "FAILED solve3D-no_nu_filter l40s bgal_valid")
+assert "solve3D-no_nu_filter l40s bgal_valid seed 1" in (c / "report/index.html").read_text()
+shutil.rmtree(str(run)); expect("an ablation without a result fails", 1, "FAILED solve3D-no_nu_filter l40s bgal_valid seed 1: no result")
 PY
 [[ $# == 0 ]] || cp -R "$work/campaign" "$1"

@@ -2,7 +2,7 @@
 """Report of a consensus benchmark: results.tsv, summary.tsv and index.html in CAMPAIGN/report.
 
 Usage: report.py CAMPAIGN [HISTORY.json], or report.py --judge CAMPAIGN ID to print the status of one run. Exits with 1 when a planned run failed, is missing or missed a limit of
-sets.tsv, when a run on a required platform found no free node before the deadline, and when the history shows a
+sets.tsv, when an ablation passes every limit on a dataset of its must_fail in ablations.tsv, when a run on a required platform found no free node before the deadline, and when the history shows a
 dataset not run on a platform for the third time in a row (counted once a day).
 Standard library only, Python 3.6 or newer (the cluster's system Python)."""
 import csv
@@ -17,6 +17,7 @@ import sys
 NO_RESULT = "no result (not started, still running, or the node was lost)"
 NOT_RUN = "not run: no free node before the deadline"
 MISSES = 3  # that many days in a row without a run fail the report
+LIMITS = ("min_agreement", "max_fsc143", "max_median_deg")  # columns of sets.tsv
 ANGLES = [x / 4 for x in range(0, 41)]  # the cumulative distribution's degrees, 0 to 10
 
 
@@ -166,11 +167,17 @@ def shown(row):
     return dict(last["row"], label=row["label"], runs="not run; values of {} (SIMPLE {})".format(last["date"], last["commit"]))
 
 
+def ablation(run):
+    """The name of the ablation, of a run of solve3D-<name>."""
+    return run["program"].partition("-")[2]
+
+
 def read_run(campaign, plan, mlx):
-    index, program, platform, name, seed = plan
-    path = campaign / "runs" / program / platform / "{}_s{}".format(name, seed)
+    index, full_name, platform, name, seed = plan
+    program = full_name.partition("-")[0]
+    path = campaign / "runs" / full_name / platform / "{}_s{}".format(name, seed)
     notes = keyvals(path / "result.txt")
-    run = dict(id=index, program=program, platform=platform, set=name, seed=seed,
+    run = dict(id=index, program=full_name, platform=platform, set=name, seed=seed,
                status=notes.get("status", NO_RESULT),
                host=notes.get("host", ""), cpu=notes.get("cpu", ""), cores=notes.get("cores", ""),
                gpu=notes.get("gpu", ""), load_before=notes.get("load_before", ""), command=notes.get("command", ""),
@@ -213,20 +220,24 @@ def read_run(campaign, plan, mlx):
 
 
 def judge(run, limits):
-    if run["status"] != "ok" or run["program"] != "solve3D":
+    if run["status"] != "ok" or not run["program"].startswith("solve3D"):
         return
-    floor, ceiling = number(limits.get("min_agreement")), number(limits.get("max_fsc143"))
+    floor, ceiling, widest = (number(limits.get(key)) for key in LIMITS)
     if floor is not None and run["agreement"] < floor:
         run["status"] = "agreement {:.3f} below {:.3f}".format(run["agreement"], floor)
     elif ceiling is not None and run["fsc143_A"] > ceiling:
         run["status"] = "FSC 0.143 at {:.2f} A, limit {:.2f}".format(run["fsc143_A"], ceiling)
+    elif widest is not None and run["median_deg"] > widest:
+        run["status"] = "median angle {:.2f} above {:.2f} degrees".format(run["median_deg"], widest)
 
 
 def one_run(campaign, index):
-    """The status of one run, limits included: the run's own job asks for it before it deletes the working files."""
+    """The status of one run, limits included: the run's own job asks for it before it deletes the working files.
+    An ablation is expected to miss its limits, so they do not count for it."""
     plan = next(p for p in (line.split("\t") for line in (campaign / "runs.tsv").read_text().splitlines()) if p[0] == index)
     run = read_run(campaign, plan, next(p["mlx"] for p in table(campaign / "platforms.tsv") if p["name"] == plan[2]))
-    judge(run, next(s for s in table(campaign / "sets.tsv") if s["name"] == run["set"]))
+    if not ablation(run):
+        judge(run, next(s for s in table(campaign / "sets.tsv") if s["name"] == run["set"]))
     return run["status"]
 
 
@@ -427,6 +438,43 @@ def pose_charts(runs, sets, platforms, slots, key, truth):
     return '<div class="charts">' + "".join(out) + "</div>"
 
 
+def ablation_part(rows, runs, ablated, sets, labels):
+    """The page's section for each ablation: the normal runs beside those without that part, on the same seeds."""
+    out = []
+    for row in rows:
+        lines, noticed = [], 0
+        for one in sets:
+            mine = {r["seed"]: r for r in ablated if ablation(r) == row["name"] and r["set"] == one["name"]}
+            if not mine:
+                continue
+            normal = {r["seed"]: r for r in runs if (r["program"], r["platform"], r["set"]) == ("solve3D", row["platform"], one["name"])}
+            both = [s for s in sorted(mine) if mine[s].get("agreement") is not None and normal.get(s, {}).get("agreement") is not None]
+            cells = []
+            for key, digits in (("agreement", 3), ("median_deg", 2), ("fsc143_A", 2)):
+                for group in (normal, mine):
+                    values = [group[s][key] for s in both if group[s].get(key) is not None]
+                    cells.append(fmt(statistics.median(values) if values else None, digits))
+            missed = [s for s in mine if mine[s]["noticed"]]
+            finished = [s for s in mine if mine[s]["status"] == "ok"]
+            noticed += bool(finished) and len(missed) == len(finished)
+            lines.append([one["name"].replace("_valid", ""), "{}/{}".format(len(both), len(mine))] + cells + [
+                fmt(number(one.get("min_agreement")), 2), fmt(number(one.get("max_median_deg")), 2), "{} of {}".format(len(missed), len(finished)) if finished else "–"])
+        if not lines:
+            continue
+        out += ["<h2>Ablation: {}</h2>".format(html.escape(row["label"])),
+                "<p>The same runs on {} with <code>{}</code>. The limits notice it on <b>{} of {} datasets</b>.</p>".format(
+                    html.escape(labels[row["platform"]]), html.escape(row["options"]), noticed, len(lines)),
+                html_table(["Dataset", "Seeds", "Poses within 10°", "switched off", "Median angle (°)", "switched off", "FSC 0.143 (Å)", "switched off",
+                            "Agreement limit", "Median limit (°)", "Switched-off runs that miss a limit"], lines),
+                "<p class='soft'>Values are medians over the seeds that finished both ways. Missing a limit is the good outcome here: the test "
+                "would notice if this part of SIMPLE stopped working. Where the ablated runs still pass, it would not. "
+                "These runs do not count as failed.</p>"]
+        silent = ["{} seed {}".format(r["set"].replace("_valid", ""), r["seed"]) for r in ablated if ablation(r) == row["name"] and r["unnoticed"]]
+        if silent:
+            out.append("<p><b>Failed: passes every limit although it must miss one:</b> {}</p>".format(html.escape(", ".join(silent))))
+    return out
+
+
 def main():
     if len(sys.argv) == 4 and sys.argv[1] == "--judge":
         print(one_run(Path(sys.argv[2]), sys.argv[3]))
@@ -441,10 +489,17 @@ def main():
     plans = [line.split("\t") for line in (campaign / "runs.tsv").read_text().splitlines()]
     runs = [read_run(campaign, plan, mlx[plan[2]]) for plan in plans]
     late = never_started(campaign)
+    must_fail = {a["name"]: a["must_fail"].split(",") for a in table(campaign / "ablations.tsv")} if any(map(ablation, runs)) else {}
     for run in runs:
         if run["status"] == NO_RESULT and run["id"] in late:
             run["status"] = NOT_RUN
-        judge(run, limits[run["set"]])
+        if ablation(run):   # judged on a copy: its own status says only whether it ran
+            copy = dict(run)
+            judge(copy, limits[run["set"]])
+            run["noticed"] = copy["status"] if run["status"] == "ok" and copy["status"] != "ok" else ""
+            run["unnoticed"] = run["status"] == copy["status"] == "ok" and run["set"] in must_fail[ablation(run)]
+        else:
+            judge(run, limits[run["set"]])
     truth = {}
     for one in sets:
         path = Path(info["data"]) / one["name"] / "ground_truth" / "rec_final_state01_fsc.tsv"
@@ -453,9 +508,11 @@ def main():
     report = campaign / "report"
     report.mkdir(exist_ok=True)
     write_tsv(report / "results.tsv", runs, ["id", "program", "set", "platform", "seed", "status", "wall_s", "agreement", "median_deg",
-              "mean_deg", "p95_deg", "fsc143_A", "class_res_A", "host_GiB", "gpu_GiB", "load_before", "cores", "cpu", "gpu", "command", "kept"])
+              "mean_deg", "p95_deg", "fsc143_A", "class_res_A", "host_GiB", "gpu_GiB", "load_before", "cores", "cpu", "gpu", "command", "kept", "noticed"])
     # The report may be published: the machines' names stay beside it, in the campaign
     write_tsv(campaign / "hosts.tsv", runs, ["id", "platform", "set", "seed", "status", "host"])
+    everything, ablated = runs, [r for r in runs if ablation(r)]
+    runs = [r for r in runs if not ablation(r)]
     rows3, rows2 = (summarize(runs, sets, platforms, program) for program in ("solve3D", "solve2D"))
     if len(sys.argv) == 3:
         remember(Path(sys.argv[2]), info, runs, rows3 + rows2)
@@ -463,11 +520,12 @@ def main():
               "median_deg", "mean_deg", "p95_deg", "fsc143_A", "class_res_A", "host_GiB", "gpu_GiB", "agreement_min"])
     required = {p["name"] for p in platforms if p.get("required", "yes") == "yes"}
     failed = [r for r in runs if r["status"] != "ok"]
+    lost_ablations = [r for r in ablated if r["status"] not in ("ok", NOT_RUN)]
     waiting = [r for r in failed if r["status"] == NOT_RUN]
     broken = [r for r in failed if r["status"] not in (NO_RESULT, NOT_RUN)]
     unknown = len(failed) - len(broken) - len(waiting)
     overdue = [r for r in rows3 + rows2 if r.get("missed", 0) >= MISSES]
-    judged = any(number(s.get(k)) is not None for s in sets for k in ("min_agreement", "max_fsc143"))
+    judged = any(number(s.get(k)) is not None for s in sets for k in LIMITS)
     keys = legend([(slots[p["name"]], p["label"]) for p in platforms])
     page = ["<!doctype html><html lang='en'><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
             "<title>auto_valid: SIMPLE consensus-pose benchmark</title><style>", CSS, "</style><h1>auto_valid: SIMPLE consensus-pose benchmark</h1>",
@@ -503,6 +561,8 @@ def main():
             "<h2>solve3D: FSC of the half maps</h2>",
             legend([(slots[p["name"]], p["label"]) for p in platforms] + [("ref", "Map of the consensus poses")]),
             pose_charts(runs, sets, platforms, slots, "curve", truth)]
+    if ablated:
+        page += ablation_part(table(campaign / "ablations.tsv"), runs, ablated, sets, labels)
     if rows2:
         page += ["<h2>solve2D: speed and class resolution</h2>", html_table(
             ["Dataset", "Platform", "Runs", "Wall time (s)", "± SD", "Speed-up", "Class resolution (Å)", "Host (GiB)", "GPU (GiB)"],
@@ -510,9 +570,9 @@ def main():
               fmt(r["class_res_A"]), fmt(r["host_GiB"], 1), fmt(r["gpu_GiB"], 1)] for r in map(shown, rows2)]),
             "<p class='soft'>Class resolution is FRC = 0.143, the median over the particles of their class's value, then over the seeds.</p>",
             "<h2>solve2D: elapsed time</h2><p class='soft'>G is the final greedy pass, End the program's exit.</p>", keys, time_charts(runs, sets, platforms, "solve2D", slots)]
-    if broken:
+    if broken or lost_ablations:
         page += ["<h2>Failed runs</h2>", html_table(["Run", "Status", "Files on the cluster"], [
-            ["{program} {platform} {set} seed {seed}".format(**r), r["status"], r["kept"] or "not kept"] for r in broken]),
+            ["{program} {platform} {set} seed {seed}".format(**r), r["status"], r["kept"] or "not kept"] for r in broken + lost_ablations]),
             "<p class='soft'>The folder has everything the run wrote, without its copy of the particles. The volumes of solve3D are in "
             "1_solve3D: recvol_state01_stage01_pproc.mrc to recvol_state01_stage08_pproc.mrc after each stage, "
             "rec_final_state01_pproc.mrc at the end; a run that stopped early has those of the stages it finished. "
@@ -526,7 +586,7 @@ def main():
                 page.append("<p><b>{}</b> ({}): {}</p>".format(html.escape(p["label"]), len(lost), html.escape(", ".join(
                     "{} seed {}".format(r["set"].replace("_valid", ""), r["seed"]) for r in lost))))
     kinds = {}
-    for r in runs:
+    for r in everything:
         if r["host"]:
             card = [part.strip() for part in r["gpu"].split(";")[0].split(",")]
             kinds.setdefault((labels[r["platform"]], r["cpu"], r["cores"], card[0], card[-1] if len(card) > 1 else ""), set()).add(r["host"])
@@ -537,13 +597,17 @@ def main():
              "<p>All values: <a href='summary.tsv'>summary.tsv</a>, one row per run: <a href='results.tsv'>results.tsv</a>.</p>",
              "<script>", SCRIPT, "</script></html>"]
     (report / "index.html").write_text("".join(page), encoding="utf-8")
-    wrong = [r for r in failed if r["status"] != NOT_RUN or r["platform"] in required]
-    for run in failed:
+    wrong = [r for r in failed if r["status"] != NOT_RUN or r["platform"] in required] + lost_ablations
+    for run in failed + [r for r in ablated if r["status"] != "ok"]:
         print(("FAILED" if run in wrong else "NOT RUN") + " {program} {platform} {set} seed {seed}: {status}".format(**run))
     print("{} of {} runs completed; report: {}".format(len(runs) - len(failed), len(runs), report / "index.html"))
+    for run in ablated:
+        if run["status"] == "ok":
+            print(("NOTICED" if run["noticed"] else "FAILED" if run["unnoticed"] else "NOT NOTICED") + " {program} {platform} {set} seed {seed}: {0}".format(
+                run["noticed"] or "passes every limit" + (", but must miss one" if run["unnoticed"] else ""), **run))
     for row in overdue:
         print("FAILED {program} {platform} {set}: not run {missed} times in a row".format(**row))
-    return 1 if wrong or overdue else 0
+    return 1 if wrong or overdue or any(r["unnoticed"] for r in ablated) else 0
 
 
 if __name__ == "__main__":
