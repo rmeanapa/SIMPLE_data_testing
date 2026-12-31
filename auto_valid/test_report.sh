@@ -13,6 +13,8 @@ names = ["cpu", "l40s", "a100", "h200"]; times = dict(cpu=1000., l40s=500., a100
 sets = ["streptav_valid", "bgal_valid"]
 for t, keep in (("sets.tsv", sets), ("platforms.tsv", names)):
     (c / t).write_text("".join(l for l in (here / t).open() if l.startswith("#") or l.split("\t")[0] in keep))
+# The made-up runs are judged by limits of the test's own
+(c / "sets.tsv").write_text("".join(l if l.startswith("#") else "\t".join(l.split("\t")[:-2] + ["-", "-\n"]) for l in (c / "sets.tsv").open()))
 (c / "campaign.txt").write_text("commit=0123456789\ndata=%s\nseeds=1 2\nsubmitted=made up\noptions=\n" % (work / "data"))
 def fsc(path, res):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -67,6 +69,10 @@ planted("a missing FSC crossing fails", "rec_final_state01_fsc.tsv", "crossed 2.
 planted("an idle card fails", "nvidia.csv", "4096, 90, 200\n2048, 10", "4096, 0, 200\n2048, 0", "never busy")
 shutil.move(str(run), str(work / "aside")); expect("a run without a result fails", 1, "no result"); shutil.move(str(work / "aside"), str(run))
 t = (c / "sets.tsv").read_text()
+def lowest(): return [l.split("\t")[-1] for l in (c / "report/summary.tsv").read_text().splitlines() if l.startswith("solve3D\tbgal_valid\tl40s")]
+(c / "sets.tsv").write_text(t.replace("1.275\t-\t-", "1.275\t0.85\t-"))
+planted("one bad seed fails", "consensus_agreement.csv", "0,,,100,0,0,0,90,.9", "0,,,100,0,0,0,12,.12", "agreement 0.120 below 0.850")
+assert lowest() == ["0.12"], lowest(); print("ok: the lowest seed shows it")
 (c / "sets.tsv").write_text(t.replace("1.275\t-\t-", "1.275\t0.95\t-")); expect("a missed agreement limit fails", 1, "below 0.950")
 (c / "sets.tsv").write_text(t.replace("1.275\t-\t-", "1.275\t-\t2.7")); expect("a missed resolution limit fails", 1, "limit 2.70")
 (c / "sets.tsv").write_text(t); expect("the restored campaign passes", 0)

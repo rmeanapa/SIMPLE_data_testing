@@ -80,7 +80,7 @@ jobs:
           missed=$(cat "$CAMPAIGN"/logs/report-*.log 2>/dev/null | grep -c '^NOT RUN' || true)
           (( ${missed:-0} == 0 )) || echo "::warning::$missed runs were not run: no GPU was free in time"
           if [[ -f $CAMPAIGN/report/summary.tsv ]]; then
-            { echo '```'; cut -f2-5,7-9,12 "$CAMPAIGN/report/summary.tsv"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            { echo '```'; cut -f2-5,7-9,12,16 "$CAMPAIGN/report/summary.tsv"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Collect the webpage
         if: always()

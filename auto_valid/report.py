@@ -249,6 +249,8 @@ def summarize(runs, sets, platforms, program):
             for key in ("fsc143_A", "agreement", "median_deg", "mean_deg", "p95_deg", "class_res_A"):
                 values = [r[key] for r in mine.values() if r.get(key) is not None]
                 row[key] = statistics.median(values) if values else None
+            # Of all runs with poses, those below the limit too: a median hides one bad seed
+            row["agreement_min"] = min((r["agreement"] for r in planned if r.get("agreement") is not None), default=None)
             for key in ("host_GiB", "gpu_GiB"):
                 row[key] = max((r[key] for r in mine.values() if r.get(key)), default=None)
             rows.append(row)
@@ -447,7 +449,7 @@ def main():
     if len(sys.argv) == 3:
         remember(Path(sys.argv[2]), info, runs, rows3 + rows2)
     write_tsv(report / "summary.tsv", rows3 + rows2, ["program", "set", "platform", "runs", "wall_s", "wall_sd", "speedup", "agreement",
-              "median_deg", "mean_deg", "p95_deg", "fsc143_A", "class_res_A", "host_GiB", "gpu_GiB"])
+              "median_deg", "mean_deg", "p95_deg", "fsc143_A", "class_res_A", "host_GiB", "gpu_GiB", "agreement_min"])
     required = {p["name"] for p in platforms if p.get("required", "yes") == "yes"}
     failed = [r for r in runs if r["status"] != "ok"]
     waiting = [r for r in failed if r["status"] == NOT_RUN]
@@ -474,12 +476,13 @@ def main():
             "{} on {} ({})".format(r["set"].replace("_valid", ""), r["label"], r["missed"]) for r in overdue))))
     if rows3:
         page += ["<h2>solve3D against the consensus poses</h2>", html_table(
-            ["Dataset", "Platform", "Runs", "Wall time (s)", "± SD", "Speed-up", "Poses within 10°", "Median angle (°)",
+            ["Dataset", "Platform", "Runs", "Wall time (s)", "± SD", "Speed-up", "Poses within 10°", "Lowest seed", "Median angle (°)",
              "Mean (°)", "95 % (°)", "FSC 0.143 (Å)", "Consensus map (Å)", "Host (GiB)", "GPU (GiB)"],
             [[r["set"].replace("_valid", ""), r["label"], r["runs"], fmt(r["wall_s"], 0), fmt(r["wall_sd"], 0), fmt(r.get("speedup"), 2, "×"),
-              fmt(r["agreement"], 3), fmt(r["median_deg"]), fmt(r["mean_deg"]), fmt(r["p95_deg"]), fmt(r["fsc143_A"]),
+              fmt(r["agreement"], 3), fmt(r.get("agreement_min"), 3), fmt(r["median_deg"]), fmt(r["mean_deg"]), fmt(r["p95_deg"]), fmt(r["fsc143_A"]),
               fmt(truth.get(r["set"], (None,))[0]), fmt(r["host_GiB"], 1), fmt(r["gpu_GiB"], 1)] for r in map(shown, rows3)]),
-            "<p class='soft'>Times are means over the seeds; accuracy values are medians. Speed-up is the CPU node's time over the GPU node's, on the "
+            "<p class='soft'>Times are means over the seeds; accuracy values are medians over the runs that passed. "
+            "Lowest seed is the worst run's share of poses within 10°, failed runs with poses included. Speed-up is the CPU node's time over the GPU node's, on the "
             "seeds completed on both; the host CPUs differ between node types (table Machines). FSC is the corrected half-map FSC of each run. "
             "Angles compare each particle's orientation with the consensus of SIMPLE's own runs on the same images: agreement shows that a run "
             "found the usual solution, not that the solution is true. Particles without a consensus pose are left out.</p>",

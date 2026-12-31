@@ -24,7 +24,7 @@ the report again at any time; runs without a result are listed as failed.
 sets, seeds, platforms or a branch. Campaigns are in `/scratch/cluster_scratch/$USER/auto_valid_nightly`; their
 builds are deleted after the run and the campaigns after 14 days. Only the report is uploaded, without
 machine names, because this repository is public; the logs and `hosts.tsv` stay in the campaign. A failed build, run or registration fails the night,
-as does accuracy once `sets.tsv` holds limits.
+as does a run below its dataset's `min_agreement`.
 
 ### When the GPUs are busy
 
@@ -49,7 +49,9 @@ Delete the file to start anew.
 - **One card per run.** SIMPLE uses one GPU on a node.
 - **The reference is a consensus of SIMPLE's own runs** on the same images. Agreement shows that a run found the usual
   solution, not that the solution is true.
-- **Accuracy is reported, not judged,** until `min_agreement` and `max_fsc143` in `sets.tsv` hold limits.
+- **A run fails below `min_agreement`** of `sets.tsv`, its dataset's lowest share of poses within 10°. The limits come
+  from three seeds on each platform. The FSC is reported, not judged (`max_fsc143` is `-`): a run with 12 % of the
+  poses right still reached 3.76 Å instead of 3.51 Å.
 - Particles are copied to the node's disk before the clock starts. Nodes are shared, so other jobs can affect the
   times: `load_before` is in `results.tsv`.
 - mlx-fortran follows its main branch; `builds/<platform>/mlxf_commit.txt` records what a build took.
