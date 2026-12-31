@@ -102,11 +102,12 @@ for system in "${systems[@]}"; do
         --job-name="simple-$system" --chdir="$run_dir" --export=ALL \
         --output="$run_dir/logs/$system-%j.out" \
         --error="$run_dir/logs/$system-%j.err" \
-        /dev/stdin "$system" "$simple_build" <<'SBATCH' &
+        /dev/stdin "$system" "$simple_build" "$data_checkout" <<'SBATCH' &
 #!/usr/bin/env bash
 set -euo pipefail
 system=$1
 export SIMPLE_PATH=$2
+export SIMPLE_DATA_TESTING_CHECKOUT=$3
 export PATH="$SIMPLE_PATH/scripts:$SIMPLE_PATH/bin:$PATH"
 export SIMPLE_QSYS=local
 # Individual SIMPLE commands set nthr explicitly, as in the Actions workflow.

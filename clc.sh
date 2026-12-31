@@ -1,6 +1,10 @@
+data_checkout=${SIMPLE_DATA_TESTING_CHECKOUT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)}
 mkdir -p clc; cd clc
 simple_exec prg=new_project projname=clc dir=./ > LOG 2>&1
-filetab_movs.pl /mnt/beegfs/elmlund/testing-datasets/CLC/20220920_220725_wt_CLC7_OSTM1_0_1LMNG_2_5ATP_thinner_ice/movies/ 50 >> LOG 2>&1
+python3 "$data_checkout/selected_micrographs_to_movies.py" \
+  "$data_checkout/selections/clc.micrographs.txt" \
+  /mnt/beegfs/elmlund/testing-datasets/CLC/20220920_220725_wt_CLC7_OSTM1_0_1LMNG_2_5ATP_thinner_ice/movies \
+  --count 100 > movies.txt
 echo " >>> PROGRAM: import_movies" >> LOG 2>&1
 simple_exec prg=import_movies ctf=yes cs=2.7 fraca=0.1 kv=300 smpd=0.693 filetab=movies.txt >> LOG 2>&1
 echo " >>> PROGRAM: motion_correct" >> LOG 2>&1
@@ -28,7 +32,6 @@ simple_exec prg=refine3D_auto pgrp=c2 mskdiam=180 nparts=10 nthr=8 >> LOG 2>&1
 
 #simple_exec prg=new_project projname=clc  > LOG
 #cd clc
-#filetab_movs.pl /mnt/beegfs/elmlund/testing-datasets/CLC/20220920_220725_wt_CLC7_OSTM1_0_1LMNG_2_5ATP_thinner_ice/movies/ 50
 #echo " >>> PROGRAM: import_movies" > LOG
 #simple_exec prg=import_movies ctf=yes cs=2.7 fraca=0.1 kv=300 smpd=0.693 filetab=movies.txt >> LOG
 #echo " >>> PROGRAM: motion_correct" >> LOG

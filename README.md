@@ -7,3 +7,4 @@
 - [Three-state SNR 0.05 nightly benchmark](https://rmeanapa.github.io/SIMPLE_data_testing/snr005_nightly/)
 - [auto_valid consensus-pose nightly benchmark, CPU and GPU](https://rmeanapa.github.io/SIMPLE_data_testing/auto_valid/)
 - [Dataset reports](https://rmeanapa.github.io/SIMPLE_data_testing/)
+- [Selected 100-micrograph movie inputs](selections/README.md)

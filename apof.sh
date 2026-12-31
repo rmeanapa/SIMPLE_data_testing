@@ -1,6 +1,10 @@
+data_checkout=${SIMPLE_DATA_TESTING_CHECKOUT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)}
 mkdir -p apof; cd apof
 simple_exec prg=new_project projname=apof dir=./ > LOG 2>&1
-filetab_movs.pl /mnt/beegfs/elmlund/testing-datasets/apoferritin/20221214_105239_vitroEase_apoF_bf15_300kv_highres/movies 50 >> LOG 2>&1
+python3 "$data_checkout/selected_micrographs_to_movies.py" \
+  "$data_checkout/selections/apof.micrographs.txt" \
+  /mnt/beegfs/elmlund/testing-datasets/apoferritin/20221214_105239_vitroEase_apoF_bf15_300kv_highres/movies \
+  --count 100 > movies.txt
 echo " >>> PROGRAM: import_movies" >> LOG 2>&1
 simple_exec prg=import_movies cs=2.7 fraca=0.1 kv=300 smpd=0.693 filetab=movies.txt >> LOG 2>&1
 echo " >>> PROGRAM: motion_correct" >> LOG 2>&1
