@@ -6,7 +6,7 @@
 #   --sets "a b"        rows of sets.tsv (default: all)
 #   --seeds "1 2 3"     random seeds, the same on every platform (default: 1 2 3)
 #   --programs "a b"    solve3D (default: scored against the consensus poses) and/or solve2D (timing only)
-#   --options "k=v ..." further solve3D keys, given to every platform
+#   --options "k=v ..." further solve3D keys for every run; they replace the same keys of sets.tsv
 #   --ablations "a b"   rows of ablations.tsv (default: none): solve3D also without that part, on the same sets and seeds
 #   --builds DIR        reuse the finished builds of another campaign (same platforms)
 #   --data DIR          the packages (default: ~/elmlund/testing-datasets/auto_valid)

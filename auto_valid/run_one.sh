@@ -8,9 +8,11 @@ IFS=$'\t' read -r _ program platform set seed < <(awk -F'\t' -v i="$id" '$1==i' 
 IFS=$'\t' read -r _ mlx _ _ _ cpus _ < <(awk -F'\t' -v n="$platform" '$1==n' "$campaign/platforms.tsv")
 IFS=$'\t' read -r _ project old_root pgrp mskdiam ncls _ < <(awk -F'\t' -v n="$set" '$1==n' "$campaign/sets.tsv")
 data=$(sed -n 's/^data=//p' "$campaign/campaign.txt")
-options=$(sed -n 's/^options=//p' "$campaign/campaign.txt")
+options="$(awk -F'\t' -v n="$set" '$1==n && $13!="-" {print $13}' "$campaign/sets.tsv") $(sed -n 's/^options=//p' "$campaign/campaign.txt")"
 name=$program program=${program%%-*}          # solve3D-<ablation> is solve3D with that ablation's options
 [[ $name == "$program" ]] || options+=" $(awk -F'\t' -v n="${name#*-}" '$1==n {print $3}' "$campaign/ablations.tsv")"
+# The dataset's options, then the campaign's, then the ablation's: the last value of a key counts, and each key is given once
+options=$(tr -s ' ' '\n' <<< "$options" | awk -F= 'NF {if (!($1 in v)) k[++n]=$1; v[$1]=$0} END {for (i=1; i<=n; i++) printf "%s ", v[k[i]]}')
 out=$campaign/runs/$name/$platform/${set}_s$seed
 keep=$(sed -n 's/^keep=//p' "$campaign/campaign.txt")/$name/$platform/${set}_s$seed
 rm -rf -- "$out" "$keep"; mkdir -p "$out"          # a requeued task starts afresh

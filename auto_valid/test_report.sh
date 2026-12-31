@@ -14,7 +14,7 @@ sets = ["streptav_valid", "bgal_valid"]
 for t, keep in (("sets.tsv", sets), ("platforms.tsv", names)):
     (c / t).write_text("".join(l for l in (here / t).open() if l.startswith("#") or l.split("\t")[0] in keep))
 # The made-up runs are judged by limits of the test's own
-(c / "sets.tsv").write_text("".join(l if l.startswith("#") else "\t".join(l.split("\t")[:-3] + ["-", "-", "-\n"]) for l in (c / "sets.tsv").open()))
+(c / "sets.tsv").write_text("".join(l if l.startswith("#") else "\t".join(l.split("\t")[:9] + ["-", "-", "-", "automsk=nu envfsc=yes\n"]) for l in (c / "sets.tsv").open()))
 (c / "campaign.txt").write_text("commit=0123456789\ndata=%s\nseeds=1 2\nsubmitted=made up\noptions=\n" % (work / "data"))
 def fsc(path, res):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -58,6 +58,7 @@ assert abs(float(row["speedup"]) - 2030 / 1030.) < 1e-4 and row["agreement"] == 
     and row["fsc143_A"] == "2.74" and row["host_GiB"] == "8" and row["gpu_GiB"] == "4", row
 assert got["solve2D", "bgal_valid", "h200"]["class_res_A"] == "8.5" and not got["solve3D", "bgal_valid", "cpu"]["speedup"]
 print("ok: the values are the ones put in")
+assert "<td>automsk=nu envfsc=yes</td>" in (c / "report/index.html").read_text(); print("ok: the page shows each dataset's options")
 assert not [f for f in (c / "report").iterdir() if "secret-node" in f.read_text()] and "secret-node" in (c / "hosts.tsv").read_text()
 print("ok: no machine name in the report")
 run = c / "runs/solve3D/l40s/bgal_valid_s1"

@@ -531,7 +531,7 @@ def main():
             "<title>auto_valid: SIMPLE consensus-pose benchmark</title><style>", CSS, "</style><h1>auto_valid: SIMPLE consensus-pose benchmark</h1>",
             "<p class='soft'>SIMPLE {} · submitted {} · seeds {}{}</p>".format(*(html.escape(x) for x in (
                 info.get("commit", "?")[:9], info.get("submitted", "?"), info.get("seeds", "?"),
-                " · solve3D options " + info["options"] if info.get("options") else ""))),
+                " · solve3D options for all datasets " + info["options"] if info.get("options") else ""))),
             "<p><b>{} of {} runs completed, {} failed{}{}.</b> {}</p>".format(
                 len(runs) - len(failed), len(runs), len(broken),
                 ", {} not run because no node was free in time".format(len(waiting)) if waiting else "",
@@ -592,8 +592,8 @@ def main():
             kinds.setdefault((labels[r["platform"]], r["cpu"], r["cores"], card[0], card[-1] if len(card) > 1 else ""), set()).add(r["host"])
     machines = [list(kind) + [len(hosts)] for kind, hosts in sorted(kinds.items())]
     page += ["<h2>Machines</h2>", html_table(["Platform", "CPU", "Cores used", "GPU", "GPU memory", "Nodes used"], machines),
-             "<h2>Datasets</h2>", html_table(["Dataset", "Symmetry", "Particles", "Box (px)", "Pixel (Å)", "Mask (Å)", "Classes"], [
-                 [s["name"], s["pgrp"], "{:,}".format(int(s["particles"])), s["box"], s["smpd"], s["mskdiam"], s["ncls"]] for s in sets]),
+             "<h2>Datasets</h2>", html_table(["Dataset", "Symmetry", "Particles", "Box (px)", "Pixel (Å)", "Mask (Å)", "Classes", "solve3D options"], [
+                 [s["name"], s["pgrp"], "{:,}".format(int(s["particles"])), s["box"], s["smpd"], s["mskdiam"], s["ncls"], s.get("options") or "–"] for s in sets]),
              "<p>All values: <a href='summary.tsv'>summary.tsv</a>, one row per run: <a href='results.tsv'>results.tsv</a>.</p>",
              "<script>", SCRIPT, "</script></html>"]
     (report / "index.html").write_text("".join(page), encoding="utf-8")

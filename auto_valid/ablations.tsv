@@ -1,6 +1,7 @@
 # name	label	options	platform	must_fail
 # Runs with a part of solve3D switched off, beside the normal runs of the same seeds (submit.sh --ablations NAME). They
-# show whether the limits of sets.tsv would notice that this part is broken. options: added to the solve3D command;
+# show whether the limits of sets.tsv would notice that this part is broken. options: solve3D keys that replace the dataset's;
 # platform: the row of platforms.tsv they run on. must_fail: datasets, separated by commas, whose run without this part has to
 # miss a limit, or the night fails; "-": none.
-no_nu_filter	nonuniform filter off	filt_mode=none	l40s	PfCRT_valid
+# no_nu_filter also turns the dataset's automsk=nu off, which solve3D refuses without the filter, and envfsc=yes, which needs a mask.
+no_nu_filter	nonuniform filter off	filt_mode=none automsk=no envfsc=no	l40s	PfCRT_valid

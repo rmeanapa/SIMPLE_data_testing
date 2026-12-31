@@ -17,6 +17,18 @@ The last job writes `report/index.html`, `report/summary.tsv` (one row per datas
 `report/results.tsv` (one row per run), and fails if any run failed. `python3 -I scripts/report.py CAMPAIGN` makes
 the report again at any time; runs without a result are listed as failed.
 
+### Options of solve3D
+
+The column `options` of `sets.tsv` has each dataset's own `solve3D` keys; the page shows them in the table *Datasets*:
+
+- `embb`: `automsk=nu envfsc=yes nsample_auto=yes`, the options SIMPLE's developers run it with. With the defaults one CPU seed of
+  eight ended in a wrong solution (12 % of the poses within 10°); with these options that seed finds the usual one.
+  `nsample_auto` needs SIMPLE `e23ae71ed` or later; an older one stops at once.
+- the other six: `-`, the defaults, with which their limits were set.
+
+`submit.sh --options "k=v ..."` replaces the same keys for every dataset. For the defaults:
+`--options "automsk=no envfsc=no nsample_auto=no"`.
+
 ### Files of a failed run
 
 A run's files are on the node's own disk and deleted at its end, unless the run failed or missed its limit. Then
@@ -53,7 +65,8 @@ Delete the file to start anew.
 
 An ablation runs `solve3D` again with one part switched off, on the same datasets and seeds, to see whether the limits
 would notice that this part is broken. `ablations.tsv` lists them; `submit.sh --ablations NAME` adds them to a campaign.
-The nightly runs `no_nu_filter` (`filt_mode=none`) on the L40S.
+The nightly runs `no_nu_filter` on the L40S: `filt_mode=none automsk=no envfsc=no`, because `automsk=nu` needs the filter and
+`envfsc=yes` needs a mask.
 
 The page shows the normal and the ablated runs side by side. An ablated run that **misses** a limit is the good outcome: the
 test noticed. It neither fails the night nor enters the main tables, and its files are not kept. An ablated run that
