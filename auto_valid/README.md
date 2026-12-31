@@ -31,7 +31,7 @@ node, or killed by Slurm for its memory, cannot bring its files back.
 `master`, from the self-hosted runner `CSB_HPC_auto_valid` on a csb login node. *Run workflow* on GitHub takes other
 sets, seeds, platforms or a branch. Campaigns are in `/scratch/cluster_scratch/$USER/auto_valid_nightly`; their
 builds are deleted after the run and the campaigns after 14 days. The files of failed runs are in
-`/mnt/beegfs/elmlund/ruben/simple_failed_runs/auto_valid/run_<id>_<attempt>` and are never deleted by a workflow. Only the report is uploaded, without
+`/mnt/beegfs/elmlund/failed_runs/auto_valid/run_<id>_<attempt>` and are never deleted by a workflow. Only the report is uploaded, without
 machine names, because this repository is public; the logs and `hosts.tsv` stay in the campaign. A failed build, run or registration fails the night,
 as does a run below its dataset's `min_agreement`.
 

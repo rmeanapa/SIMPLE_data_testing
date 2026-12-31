@@ -19,7 +19,7 @@ for path in "$@"; do
     paths+=("$path")
 done
 (( ${#paths[@]} )) || { echo 'The run wrote nothing: nothing to keep'; exit 0; }
-keep=${FAILED_RUNS:-/mnt/beegfs/elmlund/ruben/simple_failed_runs}/$name/${GITHUB_RUN_ID:?}_${GITHUB_RUN_ATTEMPT:?}
+keep=${FAILED_RUNS:-/mnt/beegfs/elmlund/failed_runs}/$name/${GITHUB_RUN_ID:?}_${GITHUB_RUN_ATTEMPT:?}
 [[ ! -e $keep ]] || { echo "$keep exists: kept runs are never overwritten" >&2; exit 1; }
 state=complete
 mkdir -p "$keep" "$site"
