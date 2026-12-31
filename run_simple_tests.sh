@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 
-# Discover and run the test programs advertised by simple_test_exec test=list.
+# Discover and run the test programs advertised by simple_exec test=list.
 # Each test runs in its own directory so generated files cannot affect later tests.
 
 set -u
@@ -11,15 +11,16 @@ usage() {
 Usage: ~/run_simple_tests.sh [options] [-- extra-test-arguments...]
 
 Options:
-  --exe PATH          simple_test_exec to run
-                      (default: $SIMPLE_PATH/bin/simple_test_exec)
+  --exe PATH          simple_exec to run, from a build with the tests
+                      (default: $SIMPLE_PATH/bin/simple_exec)
   --output-dir DIR    Directory for logs and per-test working directories
                       (default: simple-test-results/<timestamp>-<pid>)
   --timeout SECONDS   Per-test timeout; 0 disables it (default: 300)
   --match REGEX       Run only test names matching this extended regular expression
   --exclude REGEX     Skip test names matching this extended regular expression
-                      (default: coarrays, openacc, mini_stream,
-                      and simulated_workflow)
+                      (default: mini_stream, simulated_workflow, and
+                      nightly, profile and identity, which run a series
+                      of tests or compare earlier runs)
   --no-fixtures       Do not generate synthetic inputs for data-dependent tests
   --list-only         Print the selected test names without running them
   -h, --help          Show this help
@@ -31,7 +32,7 @@ The runner continues after failures and exits nonzero when any test fails or
 times out. Some advertised programs require input data or are long-running
 services; their logs will show the parameters or environment they need.
 
-Tests are discovered from `simple_test_exec test=list` on every invocation.
+Tests are discovered from `simple_exec test=list` on every invocation.
 Newly advertised tests are selected automatically unless they match --exclude.
 EOF
 }
@@ -45,7 +46,7 @@ test_exe=
 output_dir=
 timeout_seconds=300
 match_regex='.*'
-exclude_regex='^(coarrays|openacc|mini_stream|simulated_workflow|single_workflow)$'
+exclude_regex='^(mini_stream|simulated_workflow|nightly|profile|identity)$'
 generate_fixtures=1
 list_only=0
 extra_args=()
@@ -116,7 +117,7 @@ esac
 [[ -n "${SIMPLE_PATH:-}" ]] || die "SIMPLE_PATH is not set"
 
 if [[ -z "$test_exe" ]]; then
-    test_exe="${SIMPLE_PATH}/bin/simple_test_exec"
+    test_exe="${SIMPLE_PATH}/bin/simple_exec"
 elif [[ "$test_exe" != */* ]]; then
     resolved_exe=$(command -v "$test_exe" 2>/dev/null) ||
         die "executable not found in PATH: $test_exe"
@@ -134,7 +135,7 @@ if [[ -z "${SIMPLE_QSYS:-}" ]]; then
 fi
 simple_exe="${SIMPLE_PATH}/bin/simple_exec"
 if ((generate_fixtures)) && [[ ! -x "$simple_exe" ]]; then
-    die "fixture generation requires simple_exec next to simple_test_exec: $simple_exe"
+    die "fixture generation requires $simple_exe"
 fi
 
 list_output=$("$test_exe" test=list 2>&1)
