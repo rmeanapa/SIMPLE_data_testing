@@ -10,5 +10,3 @@
 | [auto_valid consensus-pose nightly benchmark, CPU and GPU](https://rmeanapa.github.io/SIMPLE_data_testing/auto_valid/) | [![Consensus-pose CPU and GPU nightly CI](https://github.com/rmeanapa/SIMPLE_data_testing/actions/workflows/auto_valid_nightly.yml/badge.svg)](https://github.com/rmeanapa/SIMPLE_data_testing/actions/workflows/auto_valid_nightly.yml) |
 | [Dataset reports](https://rmeanapa.github.io/SIMPLE_data_testing/) | [![Run & Display SIMPLE Data Sets](https://github.com/rmeanapa/SIMPLE_data_testing/actions/workflows/data_testing_frce.yml/badge.svg)](https://github.com/rmeanapa/SIMPLE_data_testing/actions/workflows/data_testing_frce.yml) |
 
-- [Selected 100-micrograph movie inputs](selections/README.md)
-
