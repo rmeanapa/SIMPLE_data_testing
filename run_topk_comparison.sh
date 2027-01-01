@@ -120,7 +120,8 @@ for dataset in "${datasets[@]}"; do
         awk '/^simple_exec prg=solve3D([[:space:]]|$)/ {exit} {print}' "$root/source_recipe.sh"
     } > "$root/prepare.sh"
     update_manifest --arg status "preparing $dataset" '.status=$status'
-    run_logged "$root" "$root/PREPARE_LOG" bash "$root/prepare.sh"
+    # The copied recipe finds its scripts and selections in the checkout, not beside itself
+    SIMPLE_DATA_TESTING_CHECKOUT="$checkout" run_logged "$root" "$root/PREPARE_LOG" bash "$root/prepare.sh"
     latest_project "$root/$dataset" solve3D_cavgs "$dataset"
     prepared=$project_result
     baseline=''

@@ -9,6 +9,8 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 mkdir -p "$work/build/bin" "$work/recipes"
 ln -s /usr/bin/true "$work/build/bin/simple_exec"
 cat > "$work/recipes/betagal.sh" <<'RECIPE'
+data_checkout=${SIMPLE_DATA_TESTING_CHECKOUT:-$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)}
+[[ -r $data_checkout/betagal.sh ]] || { echo 'The recipe does not find its checkout' >&2; exit 1; }
 mkdir -p betagal; cd betagal
 simple_exec prg=solve3D_cavgs pgrp=d2 >> LOG 2>&1
 simple_exec prg=solve3D pgrp=d2 >> LOG 2>&1
